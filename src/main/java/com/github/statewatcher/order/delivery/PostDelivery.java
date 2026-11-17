@@ -1,0 +1,28 @@
+package com.github.statewatcher.order.delivery;
+
+import com.github.statewatcher.order.Order;
+
+import java.math.BigDecimal;
+import java.util.Objects;
+
+public class PostDelivery implements Delivery {
+    private static final BigDecimal COST = BigDecimal.valueOf(200);
+    private static final String ESTIMATED_TIME = "5-10 дней";
+    private static final double MAX_WEIGHT = 10.0;
+
+    @Override
+    public BigDecimal getCost(Order order) {
+        return COST;
+    }
+
+    @Override
+    public String getEstimatedTime() {
+        return ESTIMATED_TIME;
+    }
+
+    @Override
+    public boolean isAvailable(Order order) {
+        Objects.requireNonNull(order, "Order must not be null");
+        return order.getTotalWeight() <= MAX_WEIGHT;
+    }
+}

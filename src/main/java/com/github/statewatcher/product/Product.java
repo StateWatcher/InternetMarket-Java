@@ -5,35 +5,36 @@ import com.github.statewatcher.attribute.Quantity;
 import com.github.statewatcher.attribute.Weight;
 import com.github.statewatcher.warehouse.Warehouse;
 
+import java.math.BigDecimal;
 import java.util.Objects;
 
 public abstract class Product {
     private static int nextId = 0;
     private final int id;
     private final String name;
-    private final Price price;
+    private Price currentPrice;
     private final Quantity quantity;
     private final Weight weight;
-    private final Category category;
+    private final ProductType productType;
     private Warehouse warehouse;
 
-    protected Product(String name, int price, int quantity, double weight, Category category) {
+    protected Product(String name, BigDecimal currentPrice, int quantity, double weight, Category category) {
         this.id = nextId++;
         this.name = name;
-        this.price = new Price(price);
+        this.currentPrice = new Price(currentPrice);
         this.quantity = new Quantity(quantity);
         this.weight = new Weight(weight);
-        this.category = category;
+        this.productType = ProductType.getType(category);
     }
 
     protected Product(Product other) {
         this.id = nextId++;
         this.name = other.name;
-        this.price = new Price(other.price);
+        this.currentPrice = new Price(other.currentPrice);
         this.weight = new Weight(other.weight);
         this.quantity = new Quantity(other.quantity);
-        this.category = other.category;
         this.warehouse = null;
+        this.productType = other.productType;
     }
 
     public abstract Product clone();
@@ -43,11 +44,23 @@ public abstract class Product {
     }
 
     public Category getCategory() {
-        return category;
+        return productType.getCategory();
     }
 
-    public int getPrice() {
-        return price.getValue();
+    public BigDecimal getPrice() {
+        return currentPrice.getValue();
+    }
+
+    public BigDecimal getTotalPrice() {
+        return this.getPrice().multiply(BigDecimal.valueOf(quantity.getValue()));
+    }
+
+    public double getWeight() {
+        return this.weight.getValue();
+    }
+
+    public double getTotalWeight() {
+        return this.getWeight() * getQuantity();
     }
 
     public int getQuantity() {
@@ -70,8 +83,8 @@ public abstract class Product {
         this.quantity.change(delta);
     }
 
-    public void setPrice(Price newPrice) {
-        this.price.setValue(newPrice.getValue());
+    public void setPrice(BigDecimal newPrice) {
+        this.currentPrice = new Price(newPrice);
     }
 
     public void transferTo(Warehouse targetWarehouse) {

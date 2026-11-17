@@ -1,7 +1,9 @@
 package com.github.statewatcher.product.food;
 
+import java.math.BigDecimal;
+
 public class Milk extends Food {
-    public Milk(String name, int price, int quantity, double weight) {
+    public Milk(String name, BigDecimal price, int quantity, double weight) {
         super(name, price, quantity, weight);
     }
 

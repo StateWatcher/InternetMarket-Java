@@ -11,6 +11,11 @@ public enum Category {
         this.value = value;
     }
 
+    Category(int value) {
+        this.value = String.valueOf(value);
+    }
+
+
     public String getValue() {
         return value;
     }

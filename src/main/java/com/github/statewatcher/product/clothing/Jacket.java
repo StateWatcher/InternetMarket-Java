@@ -1,7 +1,9 @@
 package com.github.statewatcher.product.clothing;
 
+import java.math.BigDecimal;
+
 public class Jacket extends Clothing {
-    public Jacket(String name, int price, int quantity, double weight) {
+    public Jacket(String name, BigDecimal price, int quantity, double weight) {
         super(name, price, quantity, weight);
     }
 

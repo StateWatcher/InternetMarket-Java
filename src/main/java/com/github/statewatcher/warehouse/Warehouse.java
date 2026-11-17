@@ -3,10 +3,8 @@ package com.github.statewatcher.warehouse;
 import com.github.statewatcher.product.Category;
 import com.github.statewatcher.product.Product;
 
-import java.util.ArrayList;
-import java.util.Iterator;
-import java.util.NoSuchElementException;
-import java.util.Optional;
+import java.math.BigDecimal;
+import java.util.*;
 
 public class Warehouse implements Iterable<Product> {
     private ArrayList<Product> products;
@@ -88,18 +86,20 @@ public class Warehouse implements Iterable<Product> {
         return result;
     }
 
-    public ArrayList<Product> findByPrice(int price) {
+    public List<Product> findByPrice(BigDecimal price) {
         return findByPrice(price, price);
     }
 
-    public ArrayList<Product> findByPrice(int minPrice, int maxPrice) {
-        if (minPrice > maxPrice) {
+    public List<Product> findByPrice(BigDecimal minPrice, BigDecimal maxPrice) {
+        Objects.requireNonNull(minPrice, "Min price must not be null");
+        Objects.requireNonNull(maxPrice, "Max price must not be null");
+        if (minPrice.compareTo(maxPrice) > 0) {
             throw new IllegalArgumentException("Min price must not exceed max price: " + minPrice + " > " + maxPrice);
         }
-        ArrayList<Product> result = new ArrayList<>();
+        List<Product> result = new ArrayList<>();
         for (Product product : this.products) {
-            int price = product.getPrice();
-            if (price >= minPrice && price <= maxPrice) {
+            BigDecimal price = product.getPrice();
+            if (price.compareTo(minPrice) >= 0 && price.compareTo(maxPrice) <= 0) {
                 result.add(product);
             }
         }

@@ -32,8 +32,6 @@ public class ConsolePrinter {
             System.out.println("  не найден");
             return;
         }
-        System.out.printf("  #%-3d %-18s %-12s цена: %d, кол-во: %d%n",
-                product.getId(), product.getName(), product.getCategory().getValue(),
-                product.getPrice(), product.getQuantity());
+        System.out.printf("  #%-3d %-18s %-12s цена: %s, кол-во: %d%n", product.getId(), product.getName(), product.getCategory().getValue(), product.getPrice(), product.getQuantity());
     }
 }
