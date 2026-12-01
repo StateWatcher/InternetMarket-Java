@@ -29,4 +29,20 @@ public class CashbackDiscount implements Discount {
         BigDecimal bonus = order.getItemsPrice().multiply(percent).divide(HUNDRED, 2, RoundingMode.HALF_UP);
         order.addBonus(bonus);
     }
+
+    @Override
+    public boolean equals(Object o) {
+        if (this == o) {
+            return true;
+        }
+        if (!(o instanceof CashbackDiscount other)) {
+            return false;
+        }
+        return percent.compareTo(other.percent) == 0;
+    }
+
+    @Override
+    public int hashCode() {
+        return percent.stripTrailingZeros().hashCode();
+    }
 }

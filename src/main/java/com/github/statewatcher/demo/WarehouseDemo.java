@@ -8,6 +8,10 @@ import java.math.BigDecimal;
 
 public class WarehouseDemo {
     public static void main(String[] args) {
+        runAll();
+    }
+
+    public static void runAll() {
         testAddAndIterator();
         testCopy();
         testTransferFrom();
@@ -18,35 +22,34 @@ public class WarehouseDemo {
 
     private static void testAddAndIterator() {
         System.out.println("1. Добавление и итератор");
-        Warehouse warehouse = new Warehouse(6);
-        System.out.println("Пустой склад, лимит 6:");
+        Warehouse warehouse = new Warehouse(150);
+        System.out.println("Пустой склад, лимит 150 шт.:");
         ConsolePrinter.printWarehouse(warehouse);
 
         String[] keys = {"phone", "laptop", "tshirt", "jacket", "milk", "bread"};
         Product last = null;
         for (String key : keys) {
             last = DemoData.create(key);
-            warehouse.addProduct(last);
-            System.out.println("addProduct(" + key + "), товар привязан к складу: " + (last.getWarehouse() == warehouse));
+            warehouse.addProduct(last, DemoData.defaultQuantity(key));
         }
-        System.out.println("Склад после добавления:");
+        System.out.println("Склад после добавления (всего шт.: " + warehouse.getTotalQuantity() + "):");
         ConsolePrinter.printWarehouse(warehouse);
 
         Product kefir = DemoData.create("kefir");
         try {
-            warehouse.addProduct(kefir);
+            warehouse.addProduct(kefir, DemoData.defaultQuantity("kefir"));
         } catch (IllegalStateException e) {
-            System.out.println("addProduct(kefir) -> " + e.getMessage());
+            System.out.println("addProduct(kefir, 20) -> " + e.getMessage());
         }
 
         warehouse.removeById(last.getId());
         System.out.println("Удалили хлеб, освободилось место");
-        warehouse.addProduct(kefir);
+        warehouse.addProduct(kefir, DemoData.defaultQuantity("kefir"));
         System.out.println("addProduct(kefir) после удаления:");
         ConsolePrinter.printWarehouse(warehouse);
 
         for (Product product : warehouse) {
-            product.changeQuantity(-1);
+            warehouse.changeQuantity(product.getId(), -1);
         }
         System.out.println("После changeQuantity(-1) у всех товаров:");
         ConsolePrinter.printWarehouse(warehouse);
@@ -55,13 +58,13 @@ public class WarehouseDemo {
     private static void testCopy() {
         System.out.println();
         System.out.println("2. Копирование склада");
-        Warehouse original = new Warehouse(3);
-        original.addProduct(DemoData.create("laptop"));
-        original.addProduct(DemoData.create("milk"));
+        Warehouse original = new Warehouse(100);
+        original.addProduct(DemoData.create("laptop"), 5);
+        original.addProduct(DemoData.create("milk"), 40);
 
         Warehouse copy = new Warehouse(original);
         for (Product product : copy) {
-            product.changeQuantity(-1);
+            copy.changeQuantity(product.getId(), -1);
             product.setPrice(product.getPrice().multiply(BigDecimal.valueOf(2)));
         }
 
@@ -69,22 +72,19 @@ public class WarehouseDemo {
         ConsolePrinter.printWarehouse(original);
         System.out.println("copy (кол-во -1, цена x2):");
         ConsolePrinter.printWarehouse(copy);
-
-        Product first = copy.iterator().next();
-        System.out.println("first.getWarehouse() == copy: " + (first.getWarehouse() == copy));
     }
 
     private static void testTransferFrom() {
         System.out.println();
         System.out.println("3. transferFrom");
-        Warehouse source = new Warehouse(4);
+        Warehouse source = new Warehouse(100);
         Product jacket = DemoData.create("jacket");
-        source.addProduct(jacket);
-        source.addProduct(DemoData.create("tshirt"));
+        source.addProduct(jacket, 8);
+        source.addProduct(DemoData.create("tshirt"), 50);
 
-        Warehouse target = new Warehouse(10);
+        Warehouse target = new Warehouse(100);
         Product bread = DemoData.create("bread");
-        target.addProduct(bread);
+        target.addProduct(bread, 30);
 
         System.out.println("source:");
         ConsolePrinter.printWarehouse(source);
@@ -97,17 +97,15 @@ public class WarehouseDemo {
         ConsolePrinter.printWarehouse(source);
         System.out.println("target после transferFrom:");
         ConsolePrinter.printWarehouse(target);
-        System.out.println("jacket.getWarehouse() == target: " + (jacket.getWarehouse() == target));
-        System.out.println("bread.getWarehouse() == null: " + (bread.getWarehouse() == null));
         System.out.println("лимит target не изменился: " + target.getMaxSize());
 
-        source.addProduct(DemoData.create("milk"));
-        System.out.println("source после addProduct(milk):");
+        source.addProduct(DemoData.create("milk"), 10);
+        System.out.println("source после addProduct(milk, 10):");
         ConsolePrinter.printWarehouse(source);
 
-        Warehouse small = new Warehouse(1);
+        Warehouse small = new Warehouse(15);
         Product phone = DemoData.create("phone");
-        small.addProduct(phone);
+        small.addProduct(phone, 10);
         try {
             small.transferFrom(target);
         } catch (IllegalStateException e) {
@@ -115,18 +113,15 @@ public class WarehouseDemo {
         }
         System.out.println("small не изменился:");
         ConsolePrinter.printWarehouse(small);
-        System.out.println("target не изменился:");
-        ConsolePrinter.printWarehouse(target);
-        System.out.println("phone.getWarehouse() == small: " + (phone.getWarehouse() == small));
     }
 
     private static void testMove() {
         System.out.println();
         System.out.println("4. Перемещение склада (moveFrom)");
-        Warehouse source = new Warehouse(3);
+        Warehouse source = new Warehouse(50);
         Product laptop = DemoData.create("laptop");
-        source.addProduct(laptop);
-        source.addProduct(DemoData.create("bread"));
+        source.addProduct(laptop, 5);
+        source.addProduct(DemoData.create("bread"), 30);
         System.out.println("source, лимит " + source.getMaxSize() + ":");
         ConsolePrinter.printWarehouse(source);
 
@@ -136,20 +131,19 @@ public class WarehouseDemo {
         ConsolePrinter.printWarehouse(moved);
         System.out.println("source после перемещения:");
         ConsolePrinter.printWarehouse(source);
-        System.out.println("laptop.getWarehouse() == moved: " + (laptop.getWarehouse() == moved));
         System.out.println("тот же объект, а не копия: " + (moved.findById(laptop.getId()).orElse(null) == laptop));
     }
 
     private static void testSearchAndRemove() {
         System.out.println();
         System.out.println("5. Поиск и удаление");
-        Warehouse warehouse = new Warehouse(10);
+        Warehouse warehouse = new Warehouse(200);
         Product phone = DemoData.create("phone");
         Product milk = DemoData.create("milk");
-        warehouse.addProduct(phone);
-        warehouse.addProduct(milk);
-        warehouse.addProduct(DemoData.create("bread"));
-        warehouse.addProduct(DemoData.create("tshirt"));
+        warehouse.addProduct(phone, 10);
+        warehouse.addProduct(milk, 40);
+        warehouse.addProduct(DemoData.create("bread"), 30);
+        warehouse.addProduct(DemoData.create("tshirt"), 50);
         ConsolePrinter.printWarehouse(warehouse);
 
         System.out.println("findById(" + phone.getId() + "):");
@@ -165,47 +159,35 @@ public class WarehouseDemo {
 
         System.out.println("removeById(" + milk.getId() + "): " + warehouse.removeById(milk.getId()));
         System.out.println("removeById(999): " + warehouse.removeById(999));
-        warehouse.removeByIndex(0);
-        try {
-            warehouse.removeByIndex(100);
-        } catch (IndexOutOfBoundsException e) {
-            System.out.println("removeByIndex(100) -> " + e.getMessage());
-        }
         System.out.println("После удаления:");
         ConsolePrinter.printWarehouse(warehouse);
     }
 
     private static void testProduct() {
         System.out.println();
-        System.out.println("6. Методы товара");
-        Warehouse moscow = new Warehouse(5);
-        Warehouse kazan = new Warehouse(1);
+        System.out.println("6. Перенос товара и изменение остатка/цены");
+        Warehouse moscow = new Warehouse(100);
+        Warehouse kazan = new Warehouse(10);
         Product phone = DemoData.create("phone");
         Product laptop = DemoData.create("laptop");
-        moscow.addProduct(phone);
-        moscow.addProduct(laptop);
+        moscow.addProduct(phone, 10);
+        moscow.addProduct(laptop, 5);
 
-        phone.transferTo(kazan);
+        moscow.transferProductTo(phone.getId(), kazan);
         System.out.println("Москва:");
         ConsolePrinter.printWarehouse(moscow);
         System.out.println("Казань:");
         ConsolePrinter.printWarehouse(kazan);
 
         try {
-            laptop.transferTo(kazan);
+            moscow.transferProductTo(laptop.getId(), kazan);
         } catch (IllegalStateException e) {
-            System.out.println("laptop.transferTo(kazan) -> " + e.getMessage());
+            System.out.println("transferProductTo(laptop, kazan) -> " + e.getMessage());
         }
 
+        kazan.changeQuantity(phone.getId(), -3);
         try {
-            DemoData.create("bread").transferTo(moscow);
-        } catch (IllegalStateException e) {
-            System.out.println("bread.transferTo(moscow) -> " + e.getMessage());
-        }
-
-        phone.changeQuantity(-3);
-        try {
-            phone.changeQuantity(-1000);
+            kazan.changeQuantity(phone.getId(), -1000);
         } catch (IllegalArgumentException e) {
             System.out.println("changeQuantity(-1000) -> " + e.getMessage());
         }

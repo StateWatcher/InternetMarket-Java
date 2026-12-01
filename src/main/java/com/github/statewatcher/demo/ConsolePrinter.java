@@ -10,7 +10,10 @@ public class ConsolePrinter {
     public static void printWarehouse(Warehouse warehouse) {
         int count = 0;
         for (Product product : warehouse) {
-            printProduct(product);
+            System.out.printf("  #%-3d %-18s %-12s цена: %s, вес: %.2f кг, кол-во: %d (резерв: %d)%n",
+                    product.getId(), product.getName(), product.getCategory().getValue(),
+                    product.getPrice(), product.getWeight(),
+                    warehouse.getQuantityOf(product.getId()), warehouse.getReservedQuantity(product.getId()));
             count++;
         }
         if (count == 0) {
@@ -32,6 +35,8 @@ public class ConsolePrinter {
             System.out.println("  не найден");
             return;
         }
-        System.out.printf("  #%-3d %-18s %-12s цена: %s, кол-во: %d%n", product.getId(), product.getName(), product.getCategory().getValue(), product.getPrice(), product.getQuantity());
+        System.out.printf("  #%-3d %-18s %-12s цена: %s, вес: %.2f кг%n",
+                product.getId(), product.getName(), product.getCategory().getValue(),
+                product.getPrice(), product.getWeight());
     }
 }

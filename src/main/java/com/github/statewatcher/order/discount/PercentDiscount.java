@@ -32,4 +32,20 @@ public class PercentDiscount implements Discount {
                 .divide(HUNDRED, 2, RoundingMode.HALF_UP);
         order.setItemsPrice(newItemsPrice);
     }
+
+    @Override
+    public boolean equals(Object o) {
+        if (this == o) {
+            return true;
+        }
+        if (!(o instanceof PercentDiscount other)) {
+            return false;
+        }
+        return percent.compareTo(other.percent) == 0;
+    }
+
+    @Override
+    public int hashCode() {
+        return percent.stripTrailingZeros().hashCode();
+    }
 }

@@ -9,4 +9,14 @@ public class FreeDeliveryDiscount implements Discount {
     public void apply(Order order) {
         order.setDeliveryCost(BigDecimal.ZERO);
     }
+
+    @Override
+    public boolean equals(Object o) {
+        return o instanceof FreeDeliveryDiscount;
+    }
+
+    @Override
+    public int hashCode() {
+        return FreeDeliveryDiscount.class.hashCode();
+    }
 }

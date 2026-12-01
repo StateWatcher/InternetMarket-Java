@@ -3,8 +3,8 @@ package com.github.statewatcher.product.clothing;
 import java.math.BigDecimal;
 
 public class TShirt extends Clothing {
-    public TShirt(String name, BigDecimal price, int quantity, double weight) {
-        super(name, price, quantity, weight);
+    public TShirt(String name, BigDecimal price, double weight) {
+        super(name, price, weight);
     }
 
     public TShirt(TShirt other) {

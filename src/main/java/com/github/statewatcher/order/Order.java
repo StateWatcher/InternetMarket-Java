@@ -19,7 +19,7 @@ public class Order implements IObservable {
 
     private final int id;
     private final String customer;
-    private final List<Product> items = new ArrayList<>();
+    private final List<OrderItem> items = new ArrayList<>();
     private OrderStatus status = OrderStatus.PENDING;
     private Delivery delivery;
     private final List<Discount> discounts = new ArrayList<>();
@@ -32,21 +32,19 @@ public class Order implements IObservable {
 
     private final List<IObserver> observers = new ArrayList<>();
 
-    public Order(String customer, List<Product> items) {
+    public Order(String customer, List<OrderItem> items) {
         this.id = nextId++;
         this.customer = Objects.requireNonNull(customer, "Customer must not be null");
         Objects.requireNonNull(items, "Items must not be null");
-        for (Product product : items) {
-            addItem(product);
+        for (OrderItem item : items) {
+            appendItem(item);
         }
     }
 
     private Order(Order other) {
         this.id = nextId++;
         this.customer = other.customer;
-        for (Product product : other.items) {
-            this.items.add(product.clone());
-        }
+        this.items.addAll(other.items);
         this.status = other.status;
         this.delivery = other.delivery;
         this.discounts.addAll(other.discounts);
@@ -59,25 +57,29 @@ public class Order implements IObservable {
         return new Order(this);
     }
 
-    public void addItem(Product product) {
+    public void addItem(OrderItem item) {
         ensurePending();
         ensureNoDiscountsApplied();
-        Objects.requireNonNull(product, "Product must not be null");
-        appendItem(product);
+        appendItem(item);
+    }
+
+    public void addItem(Product product, int quantity) {
+        addItem(new OrderItem(product, quantity));
     }
 
     public boolean removeItem(int productId) {
         ensurePending();
         ensureNoDiscountsApplied();
-        for (int i = 0; i < items.size(); i++) {
-            Product product = items.get(i);
-            if (product.getId() == productId) {
+        boolean removed = false;
+        for (int i = items.size() - 1; i >= 0; i--) {
+            OrderItem item = items.get(i);
+            if (item.product().getId() == productId) {
                 items.remove(i);
-                itemsPrice = new Price(itemsPrice.getValue().subtract(product.getTotalPrice()));
-                return true;
+                itemsPrice = new Price(itemsPrice.getValue().subtract(item.getTotalPrice()));
+                removed = true;
             }
         }
-        return false;
+        return removed;
     }
 
     public void setDelivery(Delivery delivery) {
@@ -134,15 +136,26 @@ public class Order implements IObservable {
     @Override
     public void notifyObservers(OrderEvent event) {
         Objects.requireNonNull(event, "Event must not be null");
+        RuntimeException firstError = null;
         for (IObserver observer : new ArrayList<>(observers)) {
-            observer.onOrderEvent(event);
+            try {
+                observer.onOrderEvent(event);
+            } catch (RuntimeException e) {
+                if (firstError == null){
+                    firstError = e;
+                } else if (firstError != e) {
+                    firstError.addSuppressed(e);
+                }
+            }
+        }
+        if (firstError != null) {
+            throw firstError;
         }
     }
 
-    public void addItemUnchecked(Product product) {
+    public void addItemUnchecked(OrderItem item) {
         ensureApplyingDiscount();
-        Objects.requireNonNull(product, "Product must not be null");
-        appendItem(product);
+        appendItem(item);
     }
 
     public void setItemsPrice(BigDecimal newItemsPrice) {
@@ -176,7 +189,7 @@ public class Order implements IObservable {
         return delivery;
     }
 
-    public List<Product> getItems() {
+    public List<OrderItem> getItems() {
         return Collections.unmodifiableList(items);
     }
 
@@ -202,8 +215,8 @@ public class Order implements IObservable {
 
     public double getTotalWeight() {
         double total = 0;
-        for (Product product : items) {
-            total += product.getTotalWeight();
+        for (OrderItem item : items) {
+            total += item.getTotalWeight();
         }
         return total;
     }
@@ -228,8 +241,8 @@ public class Order implements IObservable {
     public String toString() {
         StringBuilder sb = new StringBuilder();
         sb.append("Заказ #").append(id).append(" [").append(status).append("], клиент: ").append(customer).append('\n');
-        for (Product product : items) {
-            sb.append("  - ").append(product.getName()).append(" x").append(product.getQuantity()).append(" = ").append(product.getTotalPrice()).append('\n');
+        for (OrderItem item : items) {
+            sb.append("  - ").append(item.product().getName()).append(" x").append(item.quantity()).append(" = ").append(item.getTotalPrice()).append('\n');
         }
         sb.append("  товары: ").append(getItemsPrice());
         sb.append(", доставка: ").append(getDeliveryCost());
@@ -242,9 +255,22 @@ public class Order implements IObservable {
         return sb.toString();
     }
 
-    private void appendItem(Product product) {
-        items.add(product);
-        itemsPrice = new Price(itemsPrice.getValue().add(product.getTotalPrice()));
+    private void appendItem(OrderItem item) {
+        Objects.requireNonNull(item, "Order item must not be null");
+        boolean merged = false;
+        for (int i = 0; i < items.size(); i++) {
+            OrderItem existing = items.get(i);
+            if (existing.product().equals(item.product())
+                    && existing.unitPrice().getValue().compareTo(item.unitPrice().getValue()) == 0) {
+                items.set(i, new OrderItem(existing.product(), existing.quantity() + item.quantity(), existing.unitPrice()));
+                merged = true;
+                break;
+            }
+        }
+        if (!merged) {
+            items.add(item);
+        }
+        itemsPrice = new Price(itemsPrice.getValue().add(item.getTotalPrice()));
     }
 
     private void ensureApplyingDiscount() {

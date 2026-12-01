@@ -8,6 +8,7 @@ import com.github.statewatcher.factory.electronics.SmartphoneFactory;
 import com.github.statewatcher.factory.food.BreadFactory;
 import com.github.statewatcher.factory.food.MilkFactory;
 import com.github.statewatcher.order.Order;
+import com.github.statewatcher.order.OrderItem;
 import com.github.statewatcher.product.Product;
 
 import java.math.BigDecimal;
@@ -43,14 +44,14 @@ public final class OrderParser {
         if (customer.isEmpty()) {
             throw new IllegalArgumentException("Customer must not be empty: \"" + line + "\"");
         }
-        List<Product> items = new ArrayList<>();
+        List<OrderItem> items = new ArrayList<>();
         for (int i = 1; i < parts.length; i++) {
             items.add(parseItem(parts[i]));
         }
         return new Order(customer, items);
     }
 
-    private static Product parseItem(String item) {
+    private static OrderItem parseItem(String item) {
         String[] fields = item.split(FIELD_SEPARATOR, -1);
         if (fields.length != ITEM_FIELDS) {
             throw new IllegalArgumentException(
@@ -69,7 +70,8 @@ public final class OrderParser {
             BigDecimal price = new BigDecimal(fields[2].trim());
             int quantity = Integer.parseInt(fields[3].trim());
             double weight = Double.parseDouble(fields[4].trim());
-            return factory.createProduct(name, price, quantity, weight);
+            Product product = factory.createProduct(name, price, weight);
+            return new OrderItem(product, quantity);
         } catch (NumberFormatException e) {
             throw new IllegalArgumentException("Invalid number in item: \"" + item + "\"", e);
         }

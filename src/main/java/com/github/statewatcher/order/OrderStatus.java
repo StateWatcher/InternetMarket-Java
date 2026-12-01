@@ -14,10 +14,6 @@ public enum OrderStatus {
         this.value = value;
     }
 
-    OrderStatus(int value) {
-        this.value = String.valueOf(value);
-    }
-
     public String getValue() {
         return value;
     }
@@ -25,7 +21,7 @@ public enum OrderStatus {
     public boolean canTransitionTo(OrderStatus next) {
         return switch (this) {
             case PENDING -> next == PAID || next == CANCELLED;
-            case PAID -> next == SHIPPED;
+            case PAID -> next == SHIPPED || next == CANCELLED;
             case SHIPPED -> next == DELIVERED;
             case DELIVERED, CANCELLED -> false;
         };

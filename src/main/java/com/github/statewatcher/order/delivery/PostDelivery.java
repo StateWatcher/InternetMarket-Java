@@ -25,4 +25,10 @@ public class PostDelivery implements Delivery {
         Objects.requireNonNull(order, "Order must not be null");
         return order.getTotalWeight() <= MAX_WEIGHT;
     }
+
+    @Override
+    public void assignTo(Order order) {
+        Objects.requireNonNull(order, "Order must not be null");
+        order.setDelivery(this);
+    }
 }

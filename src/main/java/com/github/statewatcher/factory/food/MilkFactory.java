@@ -7,7 +7,7 @@ import java.math.BigDecimal;
 
 public class MilkFactory extends FoodFactory {
     @Override
-    public Product createProduct(String name, BigDecimal price, int quantity, double weight) {
-        return new Milk(name, price, quantity, weight);
+    public Product createProduct(String name, BigDecimal price, double weight) {
+        return new Milk(name, price, weight);
     }
 }

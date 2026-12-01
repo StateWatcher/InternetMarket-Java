@@ -1,16 +1,13 @@
 package com.github.statewatcher.order.manager;
 
 import com.github.statewatcher.order.Order;
+import com.github.statewatcher.order.OrderItem;
 import com.github.statewatcher.order.OrderStatus;
 import com.github.statewatcher.order.observer.IObserver;
 import com.github.statewatcher.order.observer.OrderEvent;
-import com.github.statewatcher.product.Product;
 
 import java.math.BigDecimal;
-import java.util.HashMap;
-import java.util.List;
-import java.util.Map;
-import java.util.Objects;
+import java.util.*;
 
 public class OrderManager implements IObserver {
     private static final int DEFAULT_MAX_ACTIVE_ORDERS = 5;
@@ -31,24 +28,32 @@ public class OrderManager implements IObserver {
         this.maxActiveOrders = maxActiveOrders;
     }
 
-    public Order createOrder(String customer, List<Product> items) {
+    public Order createOrder(String customer, List<OrderItem> items) {
         Objects.requireNonNull(customer, "Customer must not be null");
-        int activeOrders = getActiveOrderCount(customer);
-        if (activeOrders >= maxActiveOrders) {
-            throw new IllegalStateException("Customer " + customer + " already has " + activeOrders + " active orders, limit is " + maxActiveOrders);
-        }
+        ensureActiveOrderLimit(customer);
         Order order = new Order(customer, items);
+        return registerOrder(order);
+    }
+
+    public Order registerOrder(Order order) {
+        Objects.requireNonNull(order, "Order must not be null");
+        if (orders.containsKey(order.getId())) {
+            throw new IllegalStateException("Order is already registered: " + order.getId());
+        }
+        if (order.getStatus() != OrderStatus.PENDING) {
+            throw new IllegalStateException("Only PENDING orders can be registered, got: " + order.getStatus());
+        }
+        String customer = order.getCustomer();
+        ensureActiveOrderLimit(customer);
         order.subscribe(this);
         orders.put(order.getId(), order);
-        customers.put(customer, activeOrders + 1);
+        customers.put(customer, getActiveOrderCount(customer) + 1);
         return order;
     }
 
     public void updateStatus(int orderId, OrderStatus newStatus) {
-        Order order = orders.get(orderId);
-        if (order == null) {
-            throw new IllegalArgumentException("Order not found: " + orderId);
-        }
+        Order order = findById(orderId)
+                .orElseThrow(() -> new IllegalArgumentException("Order not found: " + orderId));
         order.setStatus(newStatus);
     }
 
@@ -61,7 +66,14 @@ public class OrderManager implements IObserver {
         }
         switch (event.getNewStatus()) {
             case PAID -> turnover = turnover.add(order.getTotalPrice());
-            case CANCELLED, DELIVERED -> {
+            case CANCELLED -> {
+                if (event.getOldStatus() == OrderStatus.PAID) {
+                    turnover = turnover.subtract(order.getTotalPrice());
+                }
+                releaseActiveSlot(order.getCustomer());
+                order.unsubscribe(this);
+            }
+            case DELIVERED -> {
                 releaseActiveSlot(order.getCustomer());
                 order.unsubscribe(this);
             }
@@ -80,6 +92,21 @@ public class OrderManager implements IObserver {
 
     public int getActiveOrderCount(String customer) {
         return customers.getOrDefault(customer, 0);
+    }
+
+    public Optional<Order> findById(int orderId) {
+        return Optional.ofNullable(orders.get(orderId));
+    }
+
+    public List<Order> getOrders() {
+        return Collections.unmodifiableList(new ArrayList<>(orders.values()));
+    }
+
+    private void ensureActiveOrderLimit(String customer) {
+        int activeOrders = getActiveOrderCount(customer);
+        if (activeOrders >= maxActiveOrders) {
+            throw new IllegalStateException("Customer " + customer + " already has " + activeOrders + " active orders, limit is " + maxActiveOrders);
+        }
     }
 
     private void releaseActiveSlot(String customer) {

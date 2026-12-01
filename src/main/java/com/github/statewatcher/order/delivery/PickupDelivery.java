@@ -23,4 +23,10 @@ public class PickupDelivery implements Delivery {
         Objects.requireNonNull(order, "Order must not be null");
         return true;
     }
+
+    @Override
+    public void assignTo(Order order) {
+        Objects.requireNonNull(order, "Order must not be null");
+        order.setDelivery(this);
+    }
 }
