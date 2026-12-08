@@ -502,7 +502,11 @@ public class Main {
         Path invalidDir = Path.of("logs");
         expectThrows("FileLogger бросает UncheckedIOException при попытке открыть директорию как файл",
                 UncheckedIOException.class,
-                () -> new FileLogger(invalidDir, new TextFormatter()));
+                () -> {
+                    try (FileLogger ignored = new FileLogger(invalidDir, new TextFormatter())) {
+                        ignored.log(new LogEvent(LogLevel.INFO, LogSource.ERROR, "unreachable"));
+                    }
+                });
 
         Path tempAutoClose = Path.of("logs", "autoclose-check.log");
         FileLogger[] holder = new FileLogger[1];
