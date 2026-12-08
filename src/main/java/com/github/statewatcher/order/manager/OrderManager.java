@@ -1,5 +1,10 @@
 package com.github.statewatcher.order.manager;
 
+import com.github.statewatcher.logging.ILogger;
+import com.github.statewatcher.logging.LogEvent;
+import com.github.statewatcher.logging.LogLevel;
+import com.github.statewatcher.logging.LogSource;
+import com.github.statewatcher.logging.logger.NullLogger;
 import com.github.statewatcher.order.Order;
 import com.github.statewatcher.order.OrderItem;
 import com.github.statewatcher.order.OrderStatus;
@@ -16,6 +21,7 @@ public class OrderManager implements IObserver {
     private final Map<String, Integer> customers = new HashMap<>();
     private BigDecimal turnover = BigDecimal.ZERO;
     private final int maxActiveOrders;
+    private ILogger logger = new NullLogger();
 
     public OrderManager() {
         this(DEFAULT_MAX_ACTIVE_ORDERS);
@@ -26,6 +32,10 @@ public class OrderManager implements IObserver {
             throw new IllegalArgumentException("Max active orders must be positive: " + maxActiveOrders);
         }
         this.maxActiveOrders = maxActiveOrders;
+    }
+
+    public void setLogger(ILogger logger) {
+        this.logger = Objects.requireNonNull(logger, "Logger must not be null");
     }
 
     public Order createOrder(String customer, List<OrderItem> items) {
@@ -48,12 +58,13 @@ public class OrderManager implements IObserver {
         order.subscribe(this);
         orders.put(order.getId(), order);
         customers.put(customer, getActiveOrderCount(customer) + 1);
+        logger.log(new LogEvent(LogLevel.INFO, LogSource.ORDER, "Created " + order.toString()
+                .replace('\n', ' ')));
         return order;
     }
 
     public void updateStatus(int orderId, OrderStatus newStatus) {
-        Order order = findById(orderId)
-                .orElseThrow(() -> new IllegalArgumentException("Order not found: " + orderId));
+        Order order = findById(orderId).orElseThrow(() -> new IllegalArgumentException("Order not found: " + orderId));
         order.setStatus(newStatus);
     }
 
@@ -80,6 +91,8 @@ public class OrderManager implements IObserver {
             default -> {
             }
         }
+        logger.log(new LogEvent(LogLevel.INFO, LogSource.ORDER, "Order #" + event.getOrderId()
+                + ": status changed " + event.getOldStatus() + " -> " + event.getNewStatus()));
     }
 
     public BigDecimal getTurnover() {
@@ -99,13 +112,14 @@ public class OrderManager implements IObserver {
     }
 
     public List<Order> getOrders() {
-        return Collections.unmodifiableList(new ArrayList<>(orders.values()));
+        return List.copyOf(orders.values());
     }
 
     private void ensureActiveOrderLimit(String customer) {
         int activeOrders = getActiveOrderCount(customer);
         if (activeOrders >= maxActiveOrders) {
-            throw new IllegalStateException("Customer " + customer + " already has " + activeOrders + " active orders, limit is " + maxActiveOrders);
+            throw new IllegalStateException("Customer " + customer + " already has " + activeOrders
+                    + " active orders, limit is " + maxActiveOrders);
         }
     }
 

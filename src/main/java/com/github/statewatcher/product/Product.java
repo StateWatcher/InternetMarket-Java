@@ -70,4 +70,10 @@ public abstract class Product {
     public int hashCode() {
         return Integer.hashCode(id);
     }
+
+    @Override
+    public String toString() {
+        return "Product{#" + id + " " + name + " (" + getCategory().getValue()
+                + "), price=" + getPrice() + ", weight=" + getWeight() + "}";
+    }
 }

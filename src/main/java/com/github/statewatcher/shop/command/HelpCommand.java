@@ -5,7 +5,7 @@ public class HelpCommand implements Command {
     public String execute() {
         return """
                 Команды (цена в рублях, вес в кг; названия с пробелами пишите в кавычках):
-
+                
                 Товары:
                   add <тип> <название> <цена> <вес> <кол-во>
                     типы: smartphone, laptop, tshirt, jacket, milk, bread
@@ -13,7 +13,7 @@ public class HelpCommand implements Command {
                   qty <id> <дельта>
                   transfer <id> <откуда> <куда> [кол-во] (склады: main, secondary)
                   remove <id>
-
+                
                 Заказы:
                   order <клиент> <id:кол-во,...> <доставка> [скидки]
                     доставка: courier (500 руб., до 20 кг), pickup (0 руб.), post (200 руб., до 10 кг)
@@ -22,14 +22,19 @@ public class HelpCommand implements Command {
                   ship <id>
                   deliver <id>
                   cancel <id>
-
+                
                 Просмотр:
-                  products
+                  products (или warehouse)
                   orders
-                  stats
+                  stats (или status)
                   help
                   exit
-
+                
+                Логирование:
+                  set_logger <console|null>
+                  set_logger file <путь_к_файлу>
+                  set_format <text|json|csv>
+                
                 Неизвестная команда и неверные аргументы выводятся как разные ошибки.""";
     }
 }

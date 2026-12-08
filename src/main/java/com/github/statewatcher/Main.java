@@ -6,14 +6,20 @@ import com.github.statewatcher.factory.clothing.JacketFactory;
 import com.github.statewatcher.factory.clothing.TShirtFactory;
 import com.github.statewatcher.factory.electronics.SmartphoneFactory;
 import com.github.statewatcher.factory.food.MilkFactory;
+import com.github.statewatcher.logging.ILogFormatter;
+import com.github.statewatcher.logging.LogEvent;
+import com.github.statewatcher.logging.LogLevel;
+import com.github.statewatcher.logging.LogSource;
+import com.github.statewatcher.logging.formatter.CsvFormatter;
+import com.github.statewatcher.logging.formatter.FormatterFactory;
+import com.github.statewatcher.logging.formatter.TextFormatter;
+import com.github.statewatcher.logging.logger.FileLogger;
+import com.github.statewatcher.logging.logger.NullLogger;
+import com.github.statewatcher.logging.proxy.LoggingProxy;
 import com.github.statewatcher.order.Order;
 import com.github.statewatcher.order.OrderItem;
 import com.github.statewatcher.order.OrderStatus;
-import com.github.statewatcher.order.delivery.CourierDelivery;
-import com.github.statewatcher.order.delivery.Delivery;
-import com.github.statewatcher.order.delivery.DeliveryProxy;
-import com.github.statewatcher.order.delivery.PickupDelivery;
-import com.github.statewatcher.order.delivery.PostDelivery;
+import com.github.statewatcher.order.delivery.*;
 import com.github.statewatcher.order.discount.CashbackDiscount;
 import com.github.statewatcher.order.discount.FreeDeliveryDiscount;
 import com.github.statewatcher.order.discount.GiftDiscount;
@@ -26,8 +32,16 @@ import com.github.statewatcher.shop.chain.CommandProcessor;
 import com.github.statewatcher.shop.chain.InvalidCommandArgumentsException;
 import com.github.statewatcher.shop.chain.UnknownCommandException;
 import com.github.statewatcher.shop.facade.ShopFacade;
+import com.github.statewatcher.warehouse.Warehouse;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Scanner;
@@ -52,6 +66,12 @@ public class Main {
         scenarioLab3StockAndReservation();
         scenarioLab3FixedPricePaymentCancel();
         scenarioLab3DeliveryProxyAndErrors();
+
+        scenarioLab4ConsoleTextLogging();
+        scenarioLab4FileJsonLogging();
+        scenarioLab4ErrorsAndNullLogger();
+        scenarioLab4DynamicFormatSwitch();
+        scenarioLab4ResourcesEscapingAndCopyIndependence();
 
         boolean runCli = true;
         for (String arg : args) {
@@ -229,157 +249,333 @@ public class Main {
 
     private static void scenarioLab3StockAndReservation() {
         title("ЛР3. Сценарий 1. Управление складом, резерв и защита остатков через Команды/Цепочку/Фасад/Посредник");
-        ShopFacade facade = new ShopFacade();
-        CommandProcessor processor = new CommandProcessor(facade);
+        try (ShopFacade facade = silentShopFacade()) {
+            CommandProcessor processor = new CommandProcessor(facade);
 
-        System.out.println(processor.process("add smartphone \"Учебный телефон\" 1000.00 0.2 3"));
-        System.out.println(processor.process("add milk \"Молоко 3.2%\" 100.00 1.0 10"));
-        Product phone = facade.getMainWarehouse().iterator().next();
-        int phoneId = phone.getId();
+            System.out.println(processor.process("add smartphone \"Учебный телефон\" 1000.00 0.2 3"));
+            System.out.println(processor.process("add milk \"Молоко 3.2%\" 100.00 1.0 10"));
+            Product phone = facade.getMainWarehouse().iterator().next();
+            int phoneId = phone.getId();
 
-        System.out.println(processor.process("products"));
+            System.out.println(processor.process("products"));
 
-        System.out.println(processor.process("order \"Покупатель 1\" " + phoneId + ":2 courier percent"));
-        check("доступный остаток телефона стал 1 (всего 3, резерв 2)",
-                facade.getMainWarehouse().getQuantityOf(phoneId) == 3
-                        && facade.getMainWarehouse().getReservedQuantity(phoneId) == 2
-                        && facade.getMainWarehouse().getAvailableQuantity(phoneId) == 1);
+            System.out.println(processor.process("order \"Покупатель 1\" " + phoneId + ":2 courier percent"));
+            check("доступный остаток телефона стал 1 (всего 3, резерв 2)",
+                    facade.getMainWarehouse().getQuantityOf(phoneId) == 3
+                            && facade.getMainWarehouse().getReservedQuantity(phoneId) == 2
+                            && facade.getMainWarehouse().getAvailableQuantity(phoneId) == 1);
 
-        Order firstOrder = facade.getOrders().get(0);
-        check("создание заказа оставляет его в PENDING (не оплачивает и не отправляет)",
-                firstOrder.getStatus() == OrderStatus.PENDING);
+            Order firstOrder = facade.getOrders().get(0);
+            check("создание заказа оставляет его в PENDING (не оплачивает и не отправляет)",
+                    firstOrder.getStatus() == OrderStatus.PENDING);
 
-        expectThrows("второй заказ на 2 телефона отклонён (доступно только 1)", IllegalStateException.class,
-                () -> processor.process("order \"Покупатель 2\" " + phoneId + ":2 pickup"));
-        check("после отказа остатки и резерв первого заказа не испорчены",
-                facade.getMainWarehouse().getReservedQuantity(phoneId) == 2
-                        && facade.getOrders().size() == 1);
+            expectThrows("второй заказ на 2 телефона отклонён (доступно только 1)", IllegalStateException.class,
+                    () -> processor.process("order \"Покупатель 2\" " + phoneId + ":2 pickup"));
+            check("после отказа остатки и резерв первого заказа не испорчены",
+                    facade.getMainWarehouse().getReservedQuantity(phoneId) == 2
+                            && facade.getOrders().size() == 1);
 
-        expectThrows("нельзя удалить товар с активным резервом", IllegalStateException.class,
-                () -> processor.process("remove " + phoneId));
-        expectThrows("нельзя уменьшить остаток ниже резерва", IllegalStateException.class,
-                () -> processor.process("qty " + phoneId + " -2"));
+            expectThrows("нельзя удалить товар с активным резервом", IllegalStateException.class,
+                    () -> processor.process("remove " + phoneId));
+            expectThrows("нельзя уменьшить остаток ниже резерва", IllegalStateException.class,
+                    () -> processor.process("qty " + phoneId + " -2"));
 
-        System.out.println(processor.process("transfer " + phoneId + " main secondary 1"));
-        check("перенесена 1 доступная штука на secondary, резерв 2 остался на main",
-                facade.getMainWarehouse().getQuantityOf(phoneId) == 2
-                        && facade.getWarehouse(ShopFacade.SECONDARY_WAREHOUSE).getQuantityOf(phoneId) == 1);
+            System.out.println(processor.process("transfer " + phoneId + " main secondary 1"));
+            check("перенесена 1 доступная штука на secondary, резерв 2 остался на main",
+                    facade.getMainWarehouse().getQuantityOf(phoneId) == 2
+                            && facade.getWarehouse(ShopFacade.SECONDARY_WAREHOUSE).getQuantityOf(phoneId) == 1);
+        }
     }
 
     private static void scenarioLab3FixedPricePaymentCancel() {
         title("ЛР3. Сценарий 2. Фиксация цены, повтор оплаты и однократная отмена до отправки");
-        ShopFacade facade = new ShopFacade();
-        CommandProcessor processor = new CommandProcessor(facade);
+        try (ShopFacade facade = silentShopFacade()) {
+            CommandProcessor processor = new CommandProcessor(facade);
 
-        processor.process("add laptop Ноутбук 50000.00 1.5 5");
-        int laptopId = facade.getMainWarehouse().iterator().next().getId();
+            processor.process("add laptop Ноутбук 50000.00 1.5 5");
+            int laptopId = facade.getMainWarehouse().iterator().next().getId();
 
-        processor.process("order Иван " + laptopId + ":2 courier");
-        Order order1 = facade.getOrders().get(0);
-        BigDecimal totalBeforePriceChange = order1.getTotalPrice();
+            processor.process("order Иван " + laptopId + ":2 courier");
+            Order order1 = facade.getOrders().get(0);
+            BigDecimal totalBeforePriceChange = order1.getTotalPrice();
 
-        System.out.println(processor.process("price " + laptopId + " 65000.00"));
-        check("изменение цены в каталоге не меняет сумму уже созданного заказа",
-                order1.getTotalPrice().compareTo(totalBeforePriceChange) == 0);
+            System.out.println(processor.process("price " + laptopId + " 65000.00"));
+            check("изменение цены в каталоге не меняет сумму уже созданного заказа",
+                    order1.getTotalPrice().compareTo(totalBeforePriceChange) == 0);
 
-        System.out.println(processor.process("pay " + order1.getId()));
-        BigDecimal turnoverAfterFirstPay = facade.getOrderManager().getTurnover();
-        check("оборот после оплаты = 100500.00", money(turnoverAfterFirstPay, "100500.00"));
+            System.out.println(processor.process("pay " + order1.getId()));
+            BigDecimal turnoverAfterFirstPay = facade.getOrderManager().getTurnover();
+            check("оборот после оплаты = 100500.00", money(turnoverAfterFirstPay, "100500.00"));
 
-        expectThrows("повторная оплата отклонена", IllegalStateException.class,
-                () -> processor.process("pay " + order1.getId()));
-        check("повторная оплата не удваивает оборот и не меняет доступный остаток",
-                facade.getOrderManager().getTurnover().compareTo(turnoverAfterFirstPay) == 0
-                        && facade.getMainWarehouse().getAvailableQuantity(laptopId) == 3);
+            expectThrows("повторная оплата отклонена", IllegalStateException.class,
+                    () -> processor.process("pay " + order1.getId()));
+            check("повторная оплата не удваивает оборот и не меняет доступный остаток",
+                    facade.getOrderManager().getTurnover().compareTo(turnoverAfterFirstPay) == 0
+                            && facade.getMainWarehouse().getAvailableQuantity(laptopId) == 3);
 
-        System.out.println(processor.process("ship " + order1.getId()));
-        check("после отправки списано со склада: физический остаток 3, резерв 0",
-                facade.getMainWarehouse().getQuantityOf(laptopId) == 3
-                        && facade.getMainWarehouse().getReservedQuantity(laptopId) == 0);
-        System.out.println(processor.process("deliver " + order1.getId()));
+            System.out.println(processor.process("ship " + order1.getId()));
+            check("после отправки списано со склада: физический остаток 3, резерв 0",
+                    facade.getMainWarehouse().getQuantityOf(laptopId) == 3
+                            && facade.getMainWarehouse().getReservedQuantity(laptopId) == 0);
+            System.out.println(processor.process("deliver " + order1.getId()));
 
-        processor.process("order Мария " + laptopId + ":1 pickup");
-        Order order2 = facade.getOrders().get(1);
-        processor.process("pay " + order2.getId());
-        check("перед отменой оплаченного заказа доступно 2, оборот 165500",
-                facade.getMainWarehouse().getAvailableQuantity(laptopId) == 2
-                        && money(facade.getOrderManager().getTurnover(), "165500.00"));
+            processor.process("order Мария " + laptopId + ":1 pickup");
+            Order order2 = facade.getOrders().get(1);
+            processor.process("pay " + order2.getId());
+            check("перед отменой оплаченного заказа доступно 2, оборот 165500",
+                    facade.getMainWarehouse().getAvailableQuantity(laptopId) == 2
+                            && money(facade.getOrderManager().getTurnover(), "165500.00"));
 
-        System.out.println(processor.process("cancel " + order2.getId()));
-        check("отмена оплаченного заказа возвращает доступность и вычитает возврат из оборота",
-                facade.getMainWarehouse().getAvailableQuantity(laptopId) == 3
-                        && money(facade.getOrderManager().getTurnover(), "100500.00"));
-        expectThrows("повторная отмена не меняет остаток второй раз", IllegalStateException.class,
-                () -> processor.process("cancel " + order2.getId()));
-        check("после повторной отмены доступность осталась 3",
-                facade.getMainWarehouse().getAvailableQuantity(laptopId) == 3);
+            System.out.println(processor.process("cancel " + order2.getId()));
+            check("отмена оплаченного заказа возвращает доступность и вычитает возврат из оборота",
+                    facade.getMainWarehouse().getAvailableQuantity(laptopId) == 3
+                            && money(facade.getOrderManager().getTurnover(), "100500.00"));
+            expectThrows("повторная отмена не меняет остаток второй раз", IllegalStateException.class,
+                    () -> processor.process("cancel " + order2.getId()));
+            check("после повторной отмены доступность осталась 3",
+                    facade.getMainWarehouse().getAvailableQuantity(laptopId) == 3);
 
-        System.out.println(processor.process("stats"));
+            System.out.println(processor.process("stats"));
+        }
     }
 
     private static void scenarioLab3DeliveryProxyAndErrors() {
         title("ЛР3. Сценарий 3. DeliveryProxy, ошибки ввода и откат многопозиционного заказа");
-        ShopFacade facade = new ShopFacade();
-        CommandProcessor processor = new CommandProcessor(facade);
+        try (ShopFacade facade = silentShopFacade()) {
+            CommandProcessor processor = new CommandProcessor(facade);
 
-        processor.process("add milk Молоко 100.00 1.0 20");
-        processor.process("add bread Хлеб 50.00 0.5 2");
-        List<Product> products = new ArrayList<>();
-        facade.getMainWarehouse().forEach(products::add);
-        int milkId = products.get(0).getId();
-        int breadId = products.get(1).getId();
+            processor.process("add milk Молоко 100.00 1.0 20");
+            processor.process("add bread Хлеб 50.00 0.5 2");
+            List<Product> products = new ArrayList<>();
+            facade.getMainWarehouse().forEach(products::add);
+            int milkId = products.get(0).getId();
+            int breadId = products.get(1).getId();
 
-        expectThrows("почта (до 10 кг) недоступна для 15 кг молока", IllegalStateException.class,
-                () -> processor.process("order Пётр " + milkId + ":15 post"));
-        check("отказ доставки не оставил резерв на складе и не создал заказ",
-                facade.getMainWarehouse().getReservedQuantity(milkId) == 0 && facade.getOrders().isEmpty());
+            expectThrows("почта (до 10 кг) недоступна для 15 кг молока", IllegalStateException.class,
+                    () -> processor.process("order Пётр " + milkId + ":15 post"));
+            check("отказ доставки не оставил резерв на складе и не создал заказ",
+                    facade.getMainWarehouse().getReservedQuantity(milkId) == 0 && facade.getOrders().isEmpty());
 
-        expectThrows("неизвестная команда распознана отдельно", UnknownCommandException.class,
-                () -> processor.process("fly to mars"));
-        expectThrows("неверные аргументы известной команды распознаны отдельно", InvalidCommandArgumentsException.class,
-                () -> processor.process("price abc 100"));
-        expectThrows("отсутствующий ID товара даёт понятную ошибку", IllegalArgumentException.class,
-                () -> processor.process("price 9999 100"));
+            expectThrows("неизвестная команда распознана отдельно", UnknownCommandException.class,
+                    () -> processor.process("fly to mars"));
+            expectThrows("неверные аргументы известной команды распознаны отдельно", InvalidCommandArgumentsException.class,
+                    () -> processor.process("price abc 100"));
+            expectThrows("отсутствующий ID товара даёт понятную ошибку", IllegalArgumentException.class,
+                    () -> processor.process("price 9999 100"));
 
-        expectThrows("ошибка во второй позиции многопозиционного заказа (хлеба нужно 5, а есть 2)",
-                IllegalStateException.class,
-                () -> processor.process("order Ольга " + milkId + ":3," + breadId + ":5 courier"));
-        check("после ошибки во второй позиции первая позиция (молоко) не осталась в резерве",
-                facade.getMainWarehouse().getReservedQuantity(milkId) == 0
-                        && facade.getMainWarehouse().getReservedQuantity(breadId) == 0
-                        && facade.getOrders().isEmpty());
+            expectThrows("ошибка во второй позиции многопозиционного заказа (хлеба нужно 5, а есть 2)",
+                    IllegalStateException.class,
+                    () -> processor.process("order Ольга " + milkId + ":3," + breadId + ":5 courier"));
+            check("после ошибки во второй позиции первая позиция (молоко) не осталась в резерве",
+                    facade.getMainWarehouse().getReservedQuantity(milkId) == 0
+                            && facade.getMainWarehouse().getReservedQuantity(breadId) == 0
+                            && facade.getOrders().isEmpty());
+        }
+    }
+
+    private static void scenarioLab4ConsoleTextLogging() {
+        title("ЛР4. Сценарий 1. Логирование в консоль в текстовом формате");
+        try (ShopFacade facade = new ShopFacade()) {
+            CommandProcessor processor = new CommandProcessor(facade);
+            System.out.println(processor.process("set_logger console"));
+            System.out.println(processor.process("set_format text"));
+            processor.process("add smartphone Smartphone 100.00 0.2 2");
+            int phoneId = facade.getMainWarehouse().iterator().next().getId();
+            processor.process("order Иван " + phoneId + ":1 pickup");
+            check("создан товар и заказ с логированием в консоль (text)",
+                    facade.getOrders().size() == 1
+                            && facade.getLoggingProxy().getCurrentFormatter() instanceof TextFormatter);
+        }
+    }
+
+    private static void scenarioLab4FileJsonLogging() {
+        title("ЛР4. Сценарий 2. Логирование в файл в формате JSON и закрытие старого FileLogger");
+        Path logFile = Path.of("logs", "demo-logs.json");
+        try {
+            Files.deleteIfExists(logFile);
+            FileLogger fileLoggerRef;
+            try (ShopFacade facade = silentShopFacade()) {
+                CommandProcessor processor = new CommandProcessor(facade);
+                processor.process("add laptop Laptop 999.99 1.5 3");
+                int laptopId = facade.getMainWarehouse().iterator().next().getId();
+
+                System.out.println(processor.process("set_logger file " + logFile));
+                System.out.println(processor.process("set_format json"));
+                fileLoggerRef = (FileLogger) facade.getLoggingProxy().getCurrentLogger();
+
+                processor.process("price " + laptopId + " 850.00");
+                processor.process("set_logger console");
+
+                check("при переключении на console старый FileLogger закрыт", fileLoggerRef.isClosed());
+                expectThrows("после закрытия запись в старый FileLogger запрещена",
+                        IllegalStateException.class,
+                        () -> fileLoggerRef.log(new LogEvent(LogLevel.INFO, LogSource.USER, "after close")));
+            }
+
+            List<String> lines = Files.readAllLines(logFile, StandardCharsets.UTF_8);
+            System.out.println("  Содержимое " + logFile + ":");
+            for (String line : lines) {
+                System.out.println("    " + line);
+            }
+            check("в файл записаны 2 JSON-строки (USER и PRICE)", lines.size() == 2);
+            JsonObject first = JsonParser.parseString(lines.get(0)).getAsJsonObject();
+            JsonObject second = JsonParser.parseString(lines.get(1)).getAsJsonObject();
+            check("первая JSON-запись — USER с командой price",
+                    "USER".equals(first.get("source").getAsString())
+                            && "INFO".equals(first.get("level").getAsString()));
+            check("вторая JSON-запись — PRICE со старой и новой ценой",
+                    "PRICE".equals(second.get("source").getAsString())
+                            && second.get("message").getAsString().contains("999.99 -> 850.00"));
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    private static void scenarioLab4ErrorsAndNullLogger() {
+        title("ЛР4. Сценарий 3. Логирование ошибки и отключение логирования (NullLogger)");
+        try (ShopFacade facade = new ShopFacade()) {
+            CommandProcessor processor = new CommandProcessor(facade);
+            processor.process("set_logger console");
+            processor.process("set_format text");
+            processor.process("add smartphone Smartphone 500.00 0.2 3");
+            int phoneId = facade.getMainWarehouse().iterator().next().getId();
+            processor.process("order Анна " + phoneId + ":1 courier");
+            int orderId = facade.getOrders().get(0).getId();
+
+            expectThrows("отгрузка неоплаченного заказа логирует ERROR", IllegalStateException.class,
+                    () -> processor.process("ship " + orderId));
+
+            System.out.println(processor.process("set_logger null"));
+            check("текущий логгер переключён на NullLogger",
+                    facade.getLoggingProxy().getCurrentLogger() instanceof NullLogger);
+            System.out.println(processor.process("cancel " + orderId));
+            check("при NullLogger заказ всё равно успешно отменён",
+                    facade.getOrders().get(0).getStatus() == OrderStatus.CANCELLED);
+
+            System.out.println(processor.process("set_logger console"));
+            System.out.println(processor.process("status"));
+        }
+    }
+
+    private static void scenarioLab4DynamicFormatSwitch() {
+        title("ЛР4. Сценарий 4. Переключение форматов на лету через LoggingProxy (CSV -> Text)");
+        try (ShopFacade facade = new ShopFacade()) {
+            CommandProcessor processor = new CommandProcessor(facade);
+            processor.process("set_logger null");
+            processor.process("add smartphone Smartphone 100.00 0.2 1");
+            processor.process("add milk Milk 99.00 1.0 10");
+            processor.process("add tshirt TShirt 1490.00 0.15 25");
+
+            processor.process("set_logger console");
+            System.out.println(processor.process("set_format csv"));
+            check("формат переключён на CsvFormatter",
+                    facade.getLoggingProxy().getCurrentFormatter() instanceof CsvFormatter);
+            processor.process("warehouse");
+
+            System.out.println(processor.process("set_format text"));
+            check("формат переключён обратно на TextFormatter",
+                    facade.getLoggingProxy().getCurrentFormatter() instanceof TextFormatter);
+            processor.process("warehouse");
+        }
+    }
+
+    private static void scenarioLab4ResourcesEscapingAndCopyIndependence() {
+        title("ЛР4. Сценарий 5. Экранирование, ошибка записи, try-with-resources, toString и глубокое копирование");
+
+        LogEvent tricky = new LogEvent(LogLevel.WARNING, LogSource.USER, "price; \"Laptop\" -> 850\nnext\\line");
+        ILogFormatter jsonFmt = FormatterFactory.createFormatter("json");
+        ILogFormatter csvFmt = FormatterFactory.createFormatter("csv");
+
+        String jsonOut = jsonFmt.format(tricky);
+        JsonObject parsed = JsonParser.parseString(jsonOut).getAsJsonObject();
+        check("JsonFormatter корректно экранирует спецсимволы и сохраняет '->'",
+                tricky.message().equals(parsed.get("message").getAsString())
+                        && jsonOut.contains("->") && !jsonOut.contains("\\u003e"));
+
+        String csvOut = csvFmt.format(tricky);
+        check("CsvFormatter заменяет ';' и переводы строк на пробелы (ровно 4 колонки, 1 строка)",
+                !csvOut.contains("\n") && !csvOut.contains("\r") && csvOut.split(";", -1).length == 4);
+
+        expectThrows("FormatterFactory отвергает неизвестный формат", IllegalArgumentException.class,
+                () -> FormatterFactory.createFormatter("xml"));
+
+        Path invalidDir = Path.of("logs");
+        expectThrows("FileLogger бросает UncheckedIOException при попытке открыть директорию как файл",
+                UncheckedIOException.class,
+                () -> new FileLogger(invalidDir, new TextFormatter()));
+
+        Path tempAutoClose = Path.of("logs", "autoclose-check.log");
+        FileLogger[] holder = new FileLogger[1];
+        try {
+            try (FileLogger logger = new FileLogger(tempAutoClose, new TextFormatter())) {
+                holder[0] = logger;
+                logger.log(new LogEvent(LogLevel.INFO, LogSource.WAREHOUSE, "before exception"));
+                throw new RuntimeException("simulated failure");
+            }
+        } catch (RuntimeException ignored) {
+        }
+        check("try-with-resources гарантированно закрыл FileLogger даже при исключении",
+                holder[0] != null && holder[0].isClosed());
+
+        Warehouse original = new Warehouse(100);
+        Product phone = PHONES.createProduct("Pixel 9", new BigDecimal("79990.00"), 0.2);
+        original.addProduct(phone, 5);
+        check("toString() для Product и Warehouse информативны",
+                phone.toString().contains("Pixel 9") && original.toString().contains("Pixel 9=5"));
+
+        Warehouse referenceCopy = original;
+        Warehouse deepCopy = new Warehouse(original);
+        Product copiedPhone = deepCopy.iterator().next();
+        copiedPhone.setPrice(new BigDecimal("1.00"));
+        check("после глубокого копирования изменение вложенного Product в копии не меняет оригинал",
+                money(original.iterator().next().getPrice(), "79990.00")
+                        && money(copiedPhone.getPrice(), "1.00"));
+        referenceCopy.changeQuantity(phone.getId(), -1);
+        check("копирование ссылки (referenceCopy) делит изменяемое состояние с оригиналом",
+                original.getQuantityOf(phone.getId()) == 4);
+    }
+
+    private static ShopFacade silentShopFacade() {
+        return new ShopFacade(
+                new Warehouse(1000),
+                new Warehouse(1000),
+                new OrderManager(),
+                new LoggingProxy(new NullLogger(), new TextFormatter()));
     }
 
     private static void runInteractiveCli() {
-        ShopFacade facade = new ShopFacade();
-        CommandProcessor processor = new CommandProcessor(facade);
-        processor.process("add smartphone \"Pixel 9\" 79990.00 0.2 5");
-        processor.process("add milk \"Молоко 3.2%\" 99.00 1.0 20");
-        System.out.println();
-        System.out.println("Консоль магазина. Введите help для списка команд или exit для выхода.");
+        try (ShopFacade facade = new ShopFacade()) {
+            CommandProcessor processor = new CommandProcessor(facade);
+            processor.process("set_logger null");
+            processor.process("add smartphone \"Pixel 9\" 79990.00 0.2 5");
+            processor.process("add milk \"Молоко 3.2%\" 99.00 1.0 20");
+            processor.process("set_logger console");
+            System.out.println();
+            System.out.println("Консоль магазина. Введите help для списка команд или exit для выхода.");
 
-        Scanner scanner = new Scanner(System.in);
-        while (true) {
-            System.out.print("> ");
-            if (!scanner.hasNextLine()) {
-                break;
-            }
-            String line = scanner.nextLine().trim();
-            if (line.isEmpty()) {
-                continue;
-            }
-            if ("exit".equalsIgnoreCase(line)) {
-                System.out.println("Работа завершена.");
-                break;
-            }
-            try {
-                System.out.println(processor.process(line));
-            } catch (UnknownCommandException e) {
-                System.out.println("Unknown command: " + e.getMessage());
-            } catch (InvalidCommandArgumentsException e) {
-                System.out.println("Invalid arguments: " + e.getMessage());
-            } catch (RuntimeException e) {
-                System.out.println("Error: " + e.getMessage());
+            Scanner scanner = new Scanner(System.in);
+            while (true) {
+                System.out.print("> ");
+                if (!scanner.hasNextLine()) {
+                    break;
+                }
+                String line = scanner.nextLine().trim();
+                if (line.isEmpty()) {
+                    continue;
+                }
+                if ("exit".equalsIgnoreCase(line)) {
+                    System.out.println("Работа завершена.");
+                    break;
+                }
+                try {
+                    System.out.println(processor.process(line));
+                } catch (UnknownCommandException e) {
+                    System.out.println("Unknown command: " + e.getMessage());
+                } catch (InvalidCommandArgumentsException e) {
+                    System.out.println("Invalid arguments: " + e.getMessage());
+                } catch (RuntimeException e) {
+                    System.out.println("Error: " + e.getMessage());
+                }
             }
         }
     }

@@ -1,6 +1,11 @@
 package com.github.statewatcher.shop.chain;
 
+import com.github.statewatcher.logging.LogEvent;
+import com.github.statewatcher.logging.LogLevel;
+import com.github.statewatcher.logging.LogSource;
 import com.github.statewatcher.shop.command.Command;
+import com.github.statewatcher.shop.command.SetFormatCommand;
+import com.github.statewatcher.shop.command.SetLoggerCommand;
 import com.github.statewatcher.shop.facade.ShopFacade;
 
 import java.util.ArrayList;
@@ -16,7 +21,8 @@ public class CommandProcessor {
         CommandHandler productHandler = new ProductCommandHandler(facade);
         CommandHandler orderHandler = new OrderCommandHandler(facade);
         CommandHandler infoHandler = new InfoCommandHandler(facade);
-        productHandler.setNext(orderHandler).setNext(infoHandler);
+        CommandHandler logHandler = new LogCommandHandler(facade);
+        productHandler.setNext(orderHandler).setNext(infoHandler).setNext(logHandler);
         this.chainHead = productHandler;
     }
 
@@ -29,8 +35,16 @@ public class CommandProcessor {
     }
 
     public String process(String inputLine) {
-        Command command = parse(inputLine);
-        return facade.executeCommand(command);
+        try {
+            Command command = parse(inputLine);
+            if (!(command instanceof SetLoggerCommand) && !(command instanceof SetFormatCommand)) {
+                facade.getLoggingProxy().log(new LogEvent(LogLevel.INFO, LogSource.USER, inputLine.trim()));
+            }
+            return facade.executeCommand(command);
+        } catch (RuntimeException e) {
+            facade.getErrorHandler().reportError(inputLine, e);
+            throw e;
+        }
     }
 
     private static List<String> splitTokens(String input) {

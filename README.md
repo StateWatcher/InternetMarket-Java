@@ -11,6 +11,12 @@ ShopFacade (Фасад) дает единую точку входа для вс�
 
 OrderMediator (Посредник) связывает склад Warehouse, менеджер заказов OrderManager, доставку через DeliveryProxy и скидки. При создании заказа проверяет остатки, ставит товары в резерв (с откатом при ошибке) и регистрирует заказ. Оплату, отправку и отмену проводит отдельными действиями.
 
+## Логирование (лаб4)
+
+Для логирования добавил пакет logging. В нем лежат интерфейс ILogger (наследует AutoCloseable), реализации ConsoleLogger, FileLogger и NullLogger, форматтеры TextFormatter, JsonFormatter (через Gson) и CsvFormatter (паттерн Адаптер), а также LoggingProxy (паттерн Прокси).
+
+LoggingProxy хранит текущий логгер и форматтер и позволяет переключать их в рантайме, закрывая старый FileLogger при смене. Через него логируются команды пользователя, операции склада, изменения заказов, смена цен и ошибки.
+
 ## Правила и единицы
 
 Цены хранятся в рублях (BigDecimal), процентные скидки и кэшбэк округляются до копеек (HALF_UP). Вес задается в килограммах. Вместимость склада maxSize ограничивает общее количество штук на складе.
@@ -49,12 +55,15 @@ Order, OrderManager, GiftDiscount и OrderParser переведены со сп�
 - ship ORDER_ID
 - deliver ORDER_ID
 - cancel ORDER_ID
-- products
+- products (или warehouse)
 - orders
-- stats
+- stats (или status)
+- set_logger console|null
+- set_logger file PATH
+- set_format FORMAT (форматы: text, json, csv)
 - help
 - exit
 
 ## Запуск
 
-Запускается класс com.github.statewatcher.Main. Сначала проходят проверки для лаб1, лаб2 и лаб3, потом включается интерактивная консоль.
+Запускается класс com.github.statewatcher.Main (Java 17, Maven). Сначала проходят проверки для лаб1, лаб2, лаб3 и лаб4, потом включается интерактивная консоль.

@@ -1,6 +1,11 @@
 package com.github.statewatcher.warehouse;
 
 import com.github.statewatcher.attribute.Quantity;
+import com.github.statewatcher.logging.ILogger;
+import com.github.statewatcher.logging.LogEvent;
+import com.github.statewatcher.logging.LogLevel;
+import com.github.statewatcher.logging.LogSource;
+import com.github.statewatcher.logging.logger.NullLogger;
 import com.github.statewatcher.product.Category;
 import com.github.statewatcher.product.Product;
 
@@ -11,6 +16,7 @@ public class Warehouse implements Iterable<Product> {
     private Map<Product, Quantity> products = new LinkedHashMap<>();
     private final Map<Product, Integer> reserved = new HashMap<>();
     private int maxSize;
+    private ILogger logger = new NullLogger();
 
     public Warehouse(int maxSize) {
         if (maxSize <= 0) {
@@ -27,6 +33,11 @@ public class Warehouse implements Iterable<Product> {
             Quantity copyQuantity = new Quantity(other.products.get(otherProduct));
             this.products.put(copy, copyQuantity);
         }
+    }
+
+    public void setLogger(ILogger logger) {
+        this.logger = Objects.requireNonNull(logger,
+                "Logger must not be null");
     }
 
     public int getMaxSize() {
@@ -72,6 +83,10 @@ public class Warehouse implements Iterable<Product> {
             throw new IllegalStateException("Product quantity is too much, warehouse max size is: " + this.maxSize);
         }
         this.products.put(product, stock);
+        logger.log(new LogEvent(
+                LogLevel.INFO,
+                LogSource.WAREHOUSE,
+                "Added " + product + ", stock=" + quantity + ", state=" + this));
     }
 
     public void changeQuantity(int productId, int delta) {
@@ -90,6 +105,10 @@ public class Warehouse implements Iterable<Product> {
             throw new IllegalStateException("Warehouse max size exceeded, max size is: " + this.maxSize);
         }
         current.change(delta);
+        logger.log(new LogEvent(
+                LogLevel.INFO,
+                LogSource.WAREHOUSE,
+                "Changed quantity of " + product + " by " + delta + ", stock=" + current.getValue()));
     }
 
     public void reserve(int productId, int quantity) {
@@ -140,6 +159,11 @@ public class Warehouse implements Iterable<Product> {
         } else {
             reserved.put(product, remaining);
         }
+        logger.log(new LogEvent(
+                LogLevel.INFO,
+                LogSource.WAREHOUSE,
+                "Shipped " + quantity + " units of " + product
+                        + ", remaining=" + this.products.get(product).getValue()));
     }
 
     public boolean removeById(int id) {
@@ -154,6 +178,10 @@ public class Warehouse implements Iterable<Product> {
                     + ": " + reservedQty + " units are reserved by active orders");
         }
         this.products.remove(product);
+        logger.log(new LogEvent(
+                LogLevel.INFO,
+                LogSource.WAREHOUSE,
+                "Removed " + product + ", state=" + this));
         return true;
     }
 
@@ -213,11 +241,13 @@ public class Warehouse implements Iterable<Product> {
             throw new IllegalStateException("Cannot transfer warehouse with active order reservations");
         }
         if (this.maxSize < this.getTotalQuantity() + other.getTotalQuantity()) {
-            throw new IllegalStateException("Source has " + other.getTotalQuantity() + " products, but target max size is: " + this.maxSize);
+            throw new IllegalStateException("Source has " + other.getTotalQuantity()
+                    + " products, but target max size is: " + this.maxSize);
         }
         for (Product otherProduct : other.products.keySet()) {
             if (this.products.containsKey(otherProduct)) {
-                int mergedProductQuantity = this.products.get(otherProduct).getValue() + other.products.get(otherProduct).getValue();
+                int mergedProductQuantity = this.products.get(otherProduct).getValue()
+                        + other.products.get(otherProduct).getValue();
                 this.products.replace(otherProduct, new Quantity(mergedProductQuantity));
             } else {
                 this.products.put(otherProduct, new Quantity(other.products.get(otherProduct).getValue()));
@@ -260,11 +290,35 @@ public class Warehouse implements Iterable<Product> {
         } else {
             target.products.put(product, new Quantity(quantity));
         }
+        logger.log(new LogEvent(
+                LogLevel.INFO,
+                LogSource.WAREHOUSE,
+                "Moved " + quantity + " units of " + product
+                        + ", source=" + this + ", target=" + target));
     }
 
     @Override
     public Iterator<Product> iterator() {
         return Collections.unmodifiableSet(this.products.keySet()).iterator();
+    }
+
+    @Override
+    public String toString() {
+        StringBuilder sb = new StringBuilder();
+        sb.append("Warehouse[").append(getTotalQuantity()).append('/').append(maxSize).append(": ");
+        boolean first = true;
+        for (Map.Entry<Product, Quantity> entry : products.entrySet()) {
+            if (!first) {
+                sb.append(", ");
+            }
+            sb.append(entry.getKey().getName()).append('=').append(entry.getValue().getValue());
+            first = false;
+        }
+        if (first) {
+            sb.append("empty");
+        }
+        sb.append(']');
+        return sb.toString();
     }
 
     private Product findRequiredById(int productId) {

@@ -7,32 +7,25 @@ import com.github.statewatcher.factory.electronics.LaptopFactory;
 import com.github.statewatcher.factory.electronics.SmartphoneFactory;
 import com.github.statewatcher.factory.food.BreadFactory;
 import com.github.statewatcher.factory.food.MilkFactory;
+import com.github.statewatcher.logging.ErrorHandler;
+import com.github.statewatcher.logging.LogEvent;
+import com.github.statewatcher.logging.LogLevel;
+import com.github.statewatcher.logging.LogSource;
+import com.github.statewatcher.logging.proxy.LoggingProxy;
 import com.github.statewatcher.order.Order;
-import com.github.statewatcher.order.delivery.CourierDelivery;
-import com.github.statewatcher.order.delivery.Delivery;
-import com.github.statewatcher.order.delivery.DeliveryProxy;
-import com.github.statewatcher.order.delivery.PickupDelivery;
-import com.github.statewatcher.order.delivery.PostDelivery;
-import com.github.statewatcher.order.discount.CashbackDiscount;
-import com.github.statewatcher.order.discount.Discount;
-import com.github.statewatcher.order.discount.FreeDeliveryDiscount;
-import com.github.statewatcher.order.discount.GiftDiscount;
-import com.github.statewatcher.order.discount.PercentDiscount;
+import com.github.statewatcher.order.delivery.*;
+import com.github.statewatcher.order.discount.*;
 import com.github.statewatcher.order.manager.OrderManager;
 import com.github.statewatcher.product.Product;
 import com.github.statewatcher.shop.command.Command;
+import com.github.statewatcher.shop.manager.PriceManager;
 import com.github.statewatcher.shop.mediator.OrderMediator;
 import com.github.statewatcher.warehouse.Warehouse;
 
 import java.math.BigDecimal;
-import java.util.ArrayList;
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Locale;
-import java.util.Map;
-import java.util.Objects;
+import java.util.*;
 
-public class ShopFacade {
+public class ShopFacade implements AutoCloseable {
     public static final String MAIN_WAREHOUSE = "main";
     public static final String SECONDARY_WAREHOUSE = "secondary";
 
@@ -41,15 +34,33 @@ public class ShopFacade {
     private final Map<String, Delivery> deliveries = new LinkedHashMap<>();
     private final OrderManager orderManager;
     private final OrderMediator orderMediator;
+    private final LoggingProxy loggingProxy;
+    private final PriceManager priceManager;
+    private final ErrorHandler errorHandler;
 
     public ShopFacade() {
-        this(new Warehouse(1000), new Warehouse(1000), new OrderManager());
+        this(new Warehouse(1000), new Warehouse(1000), new OrderManager(), new LoggingProxy());
     }
 
     public ShopFacade(Warehouse mainWarehouse, Warehouse secondaryWarehouse, OrderManager orderManager) {
+        this(mainWarehouse, secondaryWarehouse, orderManager, new LoggingProxy());
+    }
+
+    public ShopFacade(
+            Warehouse mainWarehouse,
+            Warehouse secondaryWarehouse,
+            OrderManager orderManager,
+            LoggingProxy loggingProxy) {
         Objects.requireNonNull(mainWarehouse, "Main warehouse must not be null");
         Objects.requireNonNull(secondaryWarehouse, "Secondary warehouse must not be null");
         this.orderManager = Objects.requireNonNull(orderManager, "OrderManager must not be null");
+        this.loggingProxy = Objects.requireNonNull(loggingProxy, "LoggingProxy must not be null");
+        this.priceManager = new PriceManager(this.loggingProxy);
+        this.errorHandler = new ErrorHandler(this.loggingProxy);
+
+        mainWarehouse.setLogger(this.loggingProxy);
+        secondaryWarehouse.setLogger(this.loggingProxy);
+        this.orderManager.setLogger(this.loggingProxy);
 
         warehouses.put(MAIN_WAREHOUSE, mainWarehouse);
         warehouses.put(SECONDARY_WAREHOUSE, secondaryWarehouse);
@@ -82,8 +93,7 @@ public class ShopFacade {
 
     public Product changePrice(int productId, BigDecimal newPrice) {
         Product product = findProductInAnyWarehouse(productId);
-        product.setPrice(newPrice);
-        return product;
+        return priceManager.changePrice(product, newPrice);
     }
 
     public int changeQuantity(int productId, int delta) {
@@ -109,7 +119,10 @@ public class ShopFacade {
         }
     }
 
-    public Order createOrder(String customer, Map<Integer, Integer> productQuantities, String deliveryType, List<String> discountNames) {
+    public Order createOrder(String customer,
+                             Map<Integer, Integer> productQuantities,
+                             String deliveryType,
+                             List<String> discountNames) {
         Delivery delivery = getDelivery(deliveryType);
         List<Discount> discounts = new ArrayList<>();
         if (discountNames != null) {
@@ -134,6 +147,27 @@ public class ShopFacade {
 
     public Order cancelOrder(int orderId) {
         return orderMediator.cancelOrder(orderId);
+    }
+
+    public void setLogger(String type, String filePath) {
+        loggingProxy.setLoggerFromString(type, filePath);
+    }
+
+    public void setFormatter(String type) {
+        loggingProxy.setFormatterFromString(type);
+    }
+
+    public LoggingProxy getLoggingProxy() {
+        return loggingProxy;
+    }
+
+    public ErrorHandler getErrorHandler() {
+        return errorHandler;
+    }
+
+    @Override
+    public void close() {
+        loggingProxy.close();
     }
 
     public Warehouse getMainWarehouse() {
@@ -168,9 +202,16 @@ public class ShopFacade {
 
     public String formatProducts() {
         StringBuilder sb = new StringBuilder();
+        StringBuilder logSnapshot = new StringBuilder("Stock: ");
+        boolean firstWarehouse = true;
         for (Map.Entry<String, Warehouse> entry : warehouses.entrySet()) {
             String name = entry.getKey();
             Warehouse warehouse = entry.getValue();
+            if (!firstWarehouse) {
+                logSnapshot.append(", ");
+            }
+            logSnapshot.append(name).append('=').append(warehouse);
+            firstWarehouse = false;
             sb.append("Склад ").append(name)
                     .append(" (").append(warehouse.getTotalQuantity())
                     .append(" из ").append(warehouse.getMaxSize()).append(" шт.):\n");
@@ -192,6 +233,7 @@ public class ShopFacade {
                 sb.append("  пусто\n");
             }
         }
+        loggingProxy.log(new LogEvent(LogLevel.INFO, LogSource.WAREHOUSE, logSnapshot.toString()));
         return sb.toString().trim();
     }
 
