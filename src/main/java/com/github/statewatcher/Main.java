@@ -634,6 +634,10 @@ public class Main {
                                 && "SPB".equals(restoredSettings.getRegion())
                                 && money(restoredSettings.getVatRate(), "18"));
 
+                targetProc.process("load " + saveFile);
+                check("повторная загрузка подряд уведомляет наблюдателя ровно один раз за каждый load",
+                        observerHits[0] == 2);
+
                 targetProc.process("pay " + order2Id);
                 check("подписки восстановлены ровно 1 раз: оплата загруженного заказа добавила сумму к обороту один раз",
                         money(targetFacade.getOrderManager().getTurnover(), "200267.30"));
@@ -672,16 +676,22 @@ public class Main {
         title("ЛР5. Сценарий 3. Валидация повреждённых файлов и сохранность текущего состояния");
         Path validFile = Path.of("saves", "shop1.sav");
         Path tamperedBody = Path.of("saves", "tampered-body.sav");
+        Path oneByteTampered = Path.of("saves", "tampered-one-byte.sav");
         Path badSignature = Path.of("saves", "bad-signature.sav");
         Path badVersion = Path.of("saves", "bad-version.sav");
         Path invalidUtf8 = Path.of("saves", "invalid-utf8.sav");
         Path badJsonType = Path.of("saves", "bad-json-type.sav");
+        Path midCorruptedJson = Path.of("saves", "mid-corrupted-orders.sav");
 
         try {
             List<String> originalLines = Files.readAllLines(validFile, StandardCharsets.UTF_8);
             String fullOriginal = Files.readString(validFile, StandardCharsets.UTF_8);
 
             Files.writeString(tamperedBody, fullOriginal.replace("iPhone 15", "iPhone 99"), StandardCharsets.UTF_8);
+
+            byte[] oneByteBytes = Files.readAllBytes(validFile);
+            oneByteBytes[oneByteBytes.length - 2] ^= 0x01;
+            Files.write(oneByteTampered, oneByteBytes);
 
             List<String> badSigLines = new ArrayList<>(originalLines);
             badSigLines.set(0, "WRONG_SIGNATURE");
@@ -700,6 +710,14 @@ public class Main {
                             + FileValidator.CHECKSUM_PREFIX + badJsonChecksum + "\n" + badJsonPayload,
                     StandardCharsets.UTF_8);
 
+            String midCorruptedPayload = fullOriginal.substring(fullOriginal.indexOf('{'))
+                    .replace("\"status\":\"PAID\"", "\"status\":123");
+            String midCorruptedChecksum = FileValidator.computeChecksum(midCorruptedPayload);
+            Files.writeString(midCorruptedJson,
+                    FileValidator.MAGIC_SIGNATURE + "\nVERSION:1\n"
+                            + FileValidator.CHECKSUM_PREFIX + midCorruptedChecksum + "\n" + midCorruptedPayload,
+                    StandardCharsets.UTF_8);
+
             try (ShopFacade facade = silentShopFacade()) {
                 CommandProcessor processor = new CommandProcessor(facade);
                 processor.process("add smartphone \"Живой товар\" 50000.00 0.2 4");
@@ -710,6 +728,11 @@ public class Main {
                         !FileValidator.validate(tamperedBody.toString()));
                 expectThrows("загрузка файла с изменённым телом отклонена", IllegalArgumentException.class,
                         () -> processor.process("load " + tamperedBody));
+
+                check("изменение одного байта в теле проваливает FileValidator.validate",
+                        !FileValidator.validate(oneByteTampered.toString()));
+                expectThrows("загрузка файла с изменённым одним байтом отклонена", IllegalArgumentException.class,
+                        () -> processor.process("load " + oneByteTampered));
 
                 check("неверная сигнатура проваливает FileValidator.validate",
                         !FileValidator.validate(badSignature.toString()));
@@ -729,10 +752,17 @@ public class Main {
                 expectThrows("ошибка типа внутри JSON отклонена до замены состояния", IllegalArgumentException.class,
                         () -> processor.process("load " + badJsonType));
 
+                expectThrows("ошибка в середине JSON (ordersData после валидных productsData) отклонена до замены состояния",
+                        IllegalArgumentException.class,
+                        () -> processor.process("load " + midCorruptedJson));
+
                 check("после всех ошибок загрузки текущее состояние магазина полностью нетронуто",
                         facade.getMainWarehouse().getTotalQuantity() == 4
-                                && facade.getMainWarehouse().findById(liveId).isPresent()
-                                && facade.getOrders().size() == 1);
+                                && facade.getMainWarehouse().findById(liveId)
+                                        .map(p -> "Живой товар".equals(p.getName()))
+                                        .orElse(false)
+                                && facade.getOrders().size() == 1
+                                && "Тест".equals(facade.getOrders().get(0).getCustomer()));
             }
         } catch (IOException e) {
             throw new UncheckedIOException(e);

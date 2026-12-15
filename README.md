@@ -17,6 +17,14 @@ OrderMediator (Посредник) связывает склад Warehouse, ме
 
 LoggingProxy хранит текущий логгер и форматтер и позволяет переключать их в рантайме, закрывая старый FileLogger при смене. Через него логируются команды пользователя, операции склада, изменения заказов, смена цен и ошибки.
 
+## Сериализация состояния (лаб5)
+
+Для сохранения и загрузки состояния добавил пакет serialization. ShopMemento и DTO (ProductData, WarehouseStockData, OrderData, OrderItemData, DiscountData, ShopSettingsData) хранят копию каталога, остатков и резервов на обоих складах, заказов, активных акций и настроек магазина. ShopSystem создает снимок через createMemento() и восстанавливается через restore(memento), после чего один раз уведомляет наблюдателей IShopStateObserver.
+
+ShopSaver записывает файл в UTF-8 через try-with-resources: заголовок SHOP_SAVE_V1, строку VERSION:1, контрольную сумму CHECKSUM:CRC32 и JSON-тело из MementoSerializer. ShopLoader проверяет файл через FileValidator (Files.newBufferedReader в UTF-8, сверка сигнатуры, версии, корректности UTF-8 и CRC32) и полностью собирает ShopMemento до вызова restore. SnapshotRestorer строит новые объекты состояния, заново подписывает активные заказы на OrderManager по одному разу и только затем заменяет состояние в ShopSystem, поэтому при ошибке файла текущие товары и заказы не меняются.
+
+Команды SaveShopCommand и LoadShopCommand подключены через SaveShopHandler и LoadShopHandler в цепочку обязанностей, а ShopFacade.saveShop и loadShop пишут события SAVE и LOAD в LoggingProxy.
+
 ## Правила и единицы
 
 Цены хранятся в рублях (BigDecimal), процентные скидки и кэшбэк округляются до копеек (HALF_UP). Вес задается в килограммах. Вместимость склада maxSize ограничивает общее количество штук на складе.
@@ -61,9 +69,11 @@ Order, OrderManager, GiftDiscount и OrderParser переведены со сп�
 - set_logger console|null
 - set_logger file PATH
 - set_format FORMAT (форматы: text, json, csv)
+- save PATH
+- load PATH
 - help
 - exit
 
 ## Запуск
 
-Запускается класс com.github.statewatcher.Main (Java 17, Maven). Сначала проходят проверки для лаб1, лаб2, лаб3 и лаб4, потом включается интерактивная консоль.
+Запускается класс com.github.statewatcher.Main (Java 17, Maven). Сначала проходят проверки для лаб1, лаб2, лаб3, лаб4 и лаб5 (включая повторный load подряд, битый JSON в середине файла и изменение одного байта в теле), потом включается интерактивная консоль.
