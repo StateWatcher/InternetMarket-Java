@@ -4,6 +4,7 @@ import com.github.statewatcher.attribute.Price;
 import com.github.statewatcher.attribute.Weight;
 
 import java.math.BigDecimal;
+import java.util.Objects;
 
 public abstract class Product {
     private static int nextId = 0;
@@ -15,7 +16,21 @@ public abstract class Product {
 
     protected Product(String name, BigDecimal currentPrice, double weight, Category category) {
         this.id = nextId++;
-        this.name = name;
+        this.name = Objects.requireNonNull(name, "Product name must not be null");
+        this.currentPrice = new Price(currentPrice);
+        this.weight = new Weight(weight);
+        this.productType = ProductType.getType(category);
+    }
+
+    protected Product(int id, String name, BigDecimal currentPrice, double weight, Category category) {
+        if (id < 0) {
+            throw new IllegalArgumentException("Product id must be non-negative: " + id);
+        }
+        this.id = id;
+        if (id >= nextId) {
+            nextId = id + 1;
+        }
+        this.name = Objects.requireNonNull(name, "Product name must not be null");
         this.currentPrice = new Price(currentPrice);
         this.weight = new Weight(weight);
         this.productType = ProductType.getType(category);
@@ -30,6 +45,12 @@ public abstract class Product {
     }
 
     public abstract Product clone();
+
+    public abstract String getTypeKey();
+
+    public ProductType getProductType() {
+        return productType;
+    }
 
     public int getId() {
         return id;

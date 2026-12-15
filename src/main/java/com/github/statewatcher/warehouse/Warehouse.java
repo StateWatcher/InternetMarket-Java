@@ -44,6 +44,32 @@ public class Warehouse implements Iterable<Product> {
         return this.maxSize;
     }
 
+    public void setMaxSize(int maxSize) {
+        if (maxSize <= 0) {
+            throw new IllegalArgumentException("Max size must be positive: " + maxSize);
+        }
+        int currentTotal = getTotalQuantity();
+        if (maxSize < currentTotal) {
+            throw new IllegalStateException("Cannot set warehouse max size to " + maxSize
+                    + ": current total quantity is " + currentTotal);
+        }
+        this.maxSize = maxSize;
+    }
+
+    public void restoreStock(Product product, int quantity) {
+        if (product == null) {
+            throw new IllegalArgumentException("Product must not be null");
+        }
+        if (products.containsKey(product)) {
+            throw new IllegalArgumentException("Product " + product.getName() + " is already in a warehouse");
+        }
+        Quantity stock = new Quantity(quantity);
+        if (getTotalQuantity() + quantity > maxSize) {
+            throw new IllegalStateException("Product quantity is too much, warehouse max size is: " + this.maxSize);
+        }
+        this.products.put(product, stock);
+    }
+
     public int getQuantityOf(int productId) {
         Product product = findRequiredById(productId);
         return products.get(product).getValue();

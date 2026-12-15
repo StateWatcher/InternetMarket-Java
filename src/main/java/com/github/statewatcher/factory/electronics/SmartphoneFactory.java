@@ -10,4 +10,9 @@ public class SmartphoneFactory extends ElectronicsFactory {
     public Product createProduct(String name, BigDecimal price, double weight) {
         return new Smartphone(name, price, weight);
     }
+
+    @Override
+    public Product createProductWithId(int id, String name, BigDecimal price, double weight) {
+        return new Smartphone(id, name, price, weight);
+    }
 }

@@ -22,7 +22,17 @@ public class CommandProcessor {
         CommandHandler orderHandler = new OrderCommandHandler(facade);
         CommandHandler infoHandler = new InfoCommandHandler(facade);
         CommandHandler logHandler = new LogCommandHandler(facade);
-        productHandler.setNext(orderHandler).setNext(infoHandler).setNext(logHandler);
+        CommandHandler saveHandler = new SaveShopHandler(facade);
+        CommandHandler loadHandler = new LoadShopHandler(facade);
+        CommandHandler discountHandler = new DiscountCommandHandler(facade);
+        CommandHandler settingsHandler = new SettingsCommandHandler(facade);
+        productHandler.setNext(orderHandler)
+                .setNext(infoHandler)
+                .setNext(logHandler)
+                .setNext(saveHandler)
+                .setNext(loadHandler)
+                .setNext(discountHandler)
+                .setNext(settingsHandler);
         this.chainHead = productHandler;
     }
 

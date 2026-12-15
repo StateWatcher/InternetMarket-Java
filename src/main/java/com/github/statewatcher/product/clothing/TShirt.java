@@ -7,6 +7,10 @@ public class TShirt extends Clothing {
         super(name, price, weight);
     }
 
+    public TShirt(int id, String name, BigDecimal price, double weight) {
+        super(id, name, price, weight);
+    }
+
     public TShirt(TShirt other) {
         super(other);
     }
@@ -14,5 +18,10 @@ public class TShirt extends Clothing {
     @Override
     public TShirt clone() {
         return new TShirt(this);
+    }
+
+    @Override
+    public String getTypeKey() {
+        return "tshirt";
     }
 }

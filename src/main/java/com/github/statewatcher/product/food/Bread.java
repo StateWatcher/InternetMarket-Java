@@ -7,6 +7,10 @@ public class Bread extends Food {
         super(name, price, weight);
     }
 
+    public Bread(int id, String name, BigDecimal price, double weight) {
+        super(id, name, price, weight);
+    }
+
     public Bread(Bread other) {
         super(other);
     }
@@ -14,5 +18,10 @@ public class Bread extends Food {
     @Override
     public Bread clone() {
         return new Bread(this);
+    }
+
+    @Override
+    public String getTypeKey() {
+        return "bread";
     }
 }

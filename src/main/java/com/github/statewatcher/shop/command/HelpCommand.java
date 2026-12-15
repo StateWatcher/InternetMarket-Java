@@ -35,6 +35,14 @@ public class HelpCommand implements Command {
                   set_logger file <путь_к_файлу>
                   set_format <text|json|csv>
                 
+                Акции, настройки и сохранение:
+                  activate_discount <тип> [процент] [validUntil] (или activate discount ...)
+                  deactivate_discount <тип> (или deactivate discount <тип>)
+                  set_setting <ключ> <значение>
+                    ключи: max_active_orders, warehouse_load_limit, default_delivery, region, vat_rate
+                  save <путь_к_файлу>
+                  load <путь_к_файлу>
+                
                 Неизвестная команда и неверные аргументы выводятся как разные ошибки.""";
     }
 }

@@ -10,6 +10,10 @@ public abstract class Electronics extends Product {
         super(name, price, weight, Category.ELECTRONICS);
     }
 
+    protected Electronics(int id, String name, BigDecimal price, double weight) {
+        super(id, name, price, weight, Category.ELECTRONICS);
+    }
+
     protected Electronics(Electronics other) {
         super(other);
     }

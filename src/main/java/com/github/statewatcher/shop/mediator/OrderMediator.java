@@ -9,12 +9,7 @@ import com.github.statewatcher.order.manager.OrderManager;
 import com.github.statewatcher.product.Product;
 import com.github.statewatcher.warehouse.Warehouse;
 
-import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Map;
-import java.util.Objects;
+import java.util.*;
 
 public class OrderMediator {
     private final Warehouse warehouse;
@@ -123,6 +118,39 @@ public class OrderMediator {
         }
         orderManager.updateStatus(orderId, OrderStatus.CANCELLED);
         return order;
+    }
+
+    public Map<Integer, Map<Integer, Integer>> getOrderReservationsSnapshot() {
+        Map<Integer, Map<Integer, Integer>> snapshot = new LinkedHashMap<>();
+        for (Map.Entry<Integer, Map<Integer, Integer>> entry : orderReservations.entrySet()) {
+            snapshot.put(entry.getKey(), Collections.unmodifiableMap(new LinkedHashMap<>(entry.getValue())));
+        }
+        return Collections.unmodifiableMap(snapshot);
+    }
+
+    public void restoreReservations(Map<Integer, Map<Integer, Integer>> reservations) {
+        Objects.requireNonNull(reservations, "Reservations must not be null");
+        if (!orderReservations.isEmpty()) {
+            throw new IllegalStateException("Reservations are already present in OrderMediator");
+        }
+        for (Map.Entry<Integer, Map<Integer, Integer>> entry : reservations.entrySet()) {
+            Integer orderId = Objects.requireNonNull(entry.getKey(), "Order id must not be null");
+            Map<Integer, Integer> itemMap = Objects.requireNonNull(entry.getValue(), "Reserved items must not be null");
+            Order order = getRequiredOrder(orderId);
+            if (order.getStatus() != OrderStatus.PENDING && order.getStatus() != OrderStatus.PAID) {
+                throw new IllegalArgumentException("Only PENDING or PAID orders can have active reservations, order #"
+                        + orderId + " is " + order.getStatus());
+            }
+            if (itemMap.isEmpty()) {
+                throw new IllegalArgumentException("Reservation entry for order #" + orderId + " must not be empty");
+            }
+            for (Map.Entry<Integer, Integer> itemEntry : itemMap.entrySet()) {
+                Integer productId = Objects.requireNonNull(itemEntry.getKey(), "Product id must not be null");
+                Integer qty = Objects.requireNonNull(itemEntry.getValue(), "Reserved quantity must not be null");
+                warehouse.reserve(productId, qty);
+            }
+            orderReservations.put(orderId, new LinkedHashMap<>(itemMap));
+        }
     }
 
     private Order getRequiredOrder(int orderId) {

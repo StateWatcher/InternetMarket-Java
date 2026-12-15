@@ -24,6 +24,10 @@ public class CashbackDiscount implements Discount {
         this.percent = percent;
     }
 
+    public BigDecimal getPercent() {
+        return percent;
+    }
+
     @Override
     public void apply(Order order) {
         BigDecimal bonus = order.getItemsPrice().multiply(percent).divide(HUNDRED, 2, RoundingMode.HALF_UP);

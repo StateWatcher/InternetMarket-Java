@@ -7,6 +7,10 @@ public class Smartphone extends Electronics {
         super(name, price, weight);
     }
 
+    public Smartphone(int id, String name, BigDecimal price, double weight) {
+        super(id, name, price, weight);
+    }
+
     public Smartphone(Smartphone other) {
         super(other);
     }
@@ -14,5 +18,10 @@ public class Smartphone extends Electronics {
     @Override
     public Smartphone clone() {
         return new Smartphone(this);
+    }
+
+    @Override
+    public String getTypeKey() {
+        return "smartphone";
     }
 }

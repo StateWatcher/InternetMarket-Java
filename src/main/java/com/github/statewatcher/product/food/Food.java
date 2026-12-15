@@ -10,6 +10,10 @@ public abstract class Food extends Product {
         super(name, price, weight, Category.FOOD);
     }
 
+    protected Food(int id, String name, BigDecimal price, double weight) {
+        super(id, name, price, weight, Category.FOOD);
+    }
+
     protected Food(Food other) {
         super(other);
     }

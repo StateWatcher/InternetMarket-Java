@@ -12,4 +12,6 @@ public interface Delivery {
     boolean isAvailable(Order order);
 
     void assignTo(Order order);
+
+    String getTypeKey();
 }

@@ -41,4 +41,7 @@ build/
 .DS_Store
 
 ### Logs ###
-logs
+logs/
+
+### Saves ###
+saves/

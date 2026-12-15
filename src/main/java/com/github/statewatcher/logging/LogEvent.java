@@ -1,7 +1,6 @@
 package com.github.statewatcher.logging;
 
 import java.time.Instant;
-import java.time.temporal.ChronoUnit;
 import java.util.Objects;
 
 public record LogEvent(Instant timestamp, LogLevel level, LogSource source, String message) {
@@ -14,9 +13,5 @@ public record LogEvent(Instant timestamp, LogLevel level, LogSource source, Stri
 
     public LogEvent(LogLevel level, LogSource source, String message) {
         this(Instant.now(), level, source, message);
-    }
-
-    public static String getCurrentTimestamp() {
-        return Instant.now().truncatedTo(ChronoUnit.SECONDS).toString();
     }
 }

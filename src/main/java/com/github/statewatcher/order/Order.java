@@ -9,6 +9,7 @@ import com.github.statewatcher.order.observer.OrderEvent;
 import com.github.statewatcher.product.Product;
 
 import java.math.BigDecimal;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -27,6 +28,7 @@ public class Order implements IObservable {
     private Price itemsPrice = new Price(BigDecimal.ZERO);
     private Price deliveryCost = new Price(BigDecimal.ZERO);
     private Price bonusAmount = new Price(BigDecimal.ZERO);
+    private final Instant createdAt;
 
     private boolean applyingDiscount = false;
 
@@ -39,6 +41,7 @@ public class Order implements IObservable {
         for (OrderItem item : items) {
             appendItem(item);
         }
+        this.createdAt = Instant.now();
     }
 
     private Order(Order other) {
@@ -51,6 +54,66 @@ public class Order implements IObservable {
         this.itemsPrice = other.itemsPrice;
         this.deliveryCost = other.deliveryCost;
         this.bonusAmount = other.bonusAmount;
+        this.createdAt = other.createdAt;
+    }
+
+    private Order(
+            int id,
+            String customer,
+            List<OrderItem> items,
+            OrderStatus status,
+            Delivery delivery,
+            List<Discount> discounts,
+            BigDecimal itemsPrice,
+            BigDecimal deliveryCost,
+            BigDecimal bonusAmount,
+            Instant createdAt) {
+        if (id < 0) {
+            throw new IllegalArgumentException("Order id must be non-negative: " + id);
+        }
+        Objects.requireNonNull(customer, "Customer must not be null");
+        if (customer.isBlank()) {
+            throw new IllegalArgumentException("Customer must not be blank");
+        }
+        Objects.requireNonNull(items, "Items must not be null");
+        Objects.requireNonNull(status, "Status must not be null");
+        Objects.requireNonNull(discounts, "Discounts must not be null");
+        Objects.requireNonNull(itemsPrice, "Items price must not be null");
+        Objects.requireNonNull(deliveryCost, "Delivery cost must not be null");
+        Objects.requireNonNull(bonusAmount, "Bonus amount must not be null");
+        Objects.requireNonNull(createdAt, "Created timestamp must not be null");
+
+        this.id = id;
+        if (id >= nextId) {
+            nextId = id + 1;
+        }
+        this.customer = customer;
+        for (OrderItem item : items) {
+            this.items.add(Objects.requireNonNull(item, "Order item must not be null"));
+        }
+        this.status = status;
+        this.delivery = delivery;
+        for (Discount discount : discounts) {
+            this.discounts.add(Objects.requireNonNull(discount, "Discount must not be null"));
+        }
+        this.itemsPrice = new Price(itemsPrice);
+        this.deliveryCost = new Price(deliveryCost);
+        this.bonusAmount = new Price(bonusAmount);
+        this.createdAt = createdAt;
+    }
+
+    public static Order restore(
+            int id,
+            String customer,
+            List<OrderItem> items,
+            OrderStatus status,
+            Delivery delivery,
+            List<Discount> discounts,
+            BigDecimal itemsPrice,
+            BigDecimal deliveryCost,
+            BigDecimal bonusAmount,
+            Instant createdAt) {
+        return new Order(id, customer, items, status, delivery, discounts, itemsPrice, deliveryCost, bonusAmount, createdAt);
     }
 
     public Order deepCopy() {
@@ -207,6 +270,10 @@ public class Order implements IObservable {
 
     public BigDecimal getBonusAmount() {
         return bonusAmount.getValue();
+    }
+
+    public Instant getCreatedAt() {
+        return createdAt;
     }
 
     public BigDecimal getTotalPrice() {

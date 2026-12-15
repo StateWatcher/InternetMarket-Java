@@ -7,6 +7,10 @@ public class Milk extends Food {
         super(name, price, weight);
     }
 
+    public Milk(int id, String name, BigDecimal price, double weight) {
+        super(id, name, price, weight);
+    }
+
     public Milk(Milk other) {
         super(other);
     }
@@ -14,5 +18,10 @@ public class Milk extends Food {
     @Override
     public Milk clone() {
         return new Milk(this);
+    }
+
+    @Override
+    public String getTypeKey() {
+        return "milk";
     }
 }

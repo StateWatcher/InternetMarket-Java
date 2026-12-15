@@ -20,7 +20,7 @@ public class OrderManager implements IObserver {
     private final Map<Integer, Order> orders = new HashMap<>();
     private final Map<String, Integer> customers = new HashMap<>();
     private BigDecimal turnover = BigDecimal.ZERO;
-    private final int maxActiveOrders;
+    private int maxActiveOrders;
     private ILogger logger = new NullLogger();
 
     public OrderManager() {
@@ -36,6 +36,46 @@ public class OrderManager implements IObserver {
 
     public void setLogger(ILogger logger) {
         this.logger = Objects.requireNonNull(logger, "Logger must not be null");
+    }
+
+    public int getMaxActiveOrders() {
+        return maxActiveOrders;
+    }
+
+    public void setMaxActiveOrders(int maxActiveOrders) {
+        if (maxActiveOrders <= 0) {
+            throw new IllegalArgumentException("Max active orders must be positive: " + maxActiveOrders);
+        }
+        this.maxActiveOrders = maxActiveOrders;
+    }
+
+    public void restoreOrders(List<Order> restoredOrders) {
+        Objects.requireNonNull(restoredOrders, "Restored orders must not be null");
+        if (!orders.isEmpty()) {
+            throw new IllegalStateException("Cannot restore orders into a non-empty OrderManager");
+        }
+        for (Order order : restoredOrders) {
+            Objects.requireNonNull(order, "Restored order must not be null");
+            if (orders.containsKey(order.getId())) {
+                throw new IllegalArgumentException("Duplicate order id in snapshot: " + order.getId());
+            }
+            orders.put(order.getId(), order);
+            String customer = order.getCustomer();
+            customers.putIfAbsent(customer, 0);
+            OrderStatus status = order.getStatus();
+            if (status == OrderStatus.PENDING || status == OrderStatus.PAID || status == OrderStatus.SHIPPED) {
+                int activeCount = getActiveOrderCount(customer) + 1;
+                if (activeCount > maxActiveOrders) {
+                    throw new IllegalArgumentException("Customer " + customer + " exceeds max active orders: "
+                            + activeCount + " > " + maxActiveOrders);
+                }
+                customers.put(customer, activeCount);
+                order.subscribe(this);
+            }
+            if (status == OrderStatus.PAID || status == OrderStatus.SHIPPED || status == OrderStatus.DELIVERED) {
+                turnover = turnover.add(order.getTotalPrice());
+            }
+        }
     }
 
     public Order createOrder(String customer, List<OrderItem> items) {

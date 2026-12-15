@@ -9,6 +9,8 @@ import java.math.BigDecimal;
 public abstract class ProductFactory {
     public abstract Product createProduct(String name, BigDecimal price, double weight);
 
+    public abstract Product createProductWithId(int id, String name, BigDecimal price, double weight);
+
     protected abstract Category getCategory();
 
     public Product createProduct(String name) {

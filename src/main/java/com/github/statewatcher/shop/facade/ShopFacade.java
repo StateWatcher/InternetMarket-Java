@@ -1,39 +1,37 @@
 package com.github.statewatcher.shop.facade;
 
-import com.github.statewatcher.factory.ProductFactory;
-import com.github.statewatcher.factory.clothing.JacketFactory;
-import com.github.statewatcher.factory.clothing.TShirtFactory;
-import com.github.statewatcher.factory.electronics.LaptopFactory;
-import com.github.statewatcher.factory.electronics.SmartphoneFactory;
-import com.github.statewatcher.factory.food.BreadFactory;
-import com.github.statewatcher.factory.food.MilkFactory;
 import com.github.statewatcher.logging.ErrorHandler;
 import com.github.statewatcher.logging.LogEvent;
 import com.github.statewatcher.logging.LogLevel;
 import com.github.statewatcher.logging.LogSource;
 import com.github.statewatcher.logging.proxy.LoggingProxy;
 import com.github.statewatcher.order.Order;
-import com.github.statewatcher.order.delivery.*;
+import com.github.statewatcher.order.delivery.Delivery;
 import com.github.statewatcher.order.discount.*;
 import com.github.statewatcher.order.manager.OrderManager;
 import com.github.statewatcher.product.Product;
+import com.github.statewatcher.serialization.ShopLoader;
+import com.github.statewatcher.serialization.ShopMemento;
+import com.github.statewatcher.serialization.ShopSaver;
 import com.github.statewatcher.shop.command.Command;
 import com.github.statewatcher.shop.manager.PriceManager;
-import com.github.statewatcher.shop.mediator.OrderMediator;
+import com.github.statewatcher.shop.system.ActiveDiscount;
+import com.github.statewatcher.shop.system.IShopStateObserver;
+import com.github.statewatcher.shop.system.ShopSettings;
+import com.github.statewatcher.shop.system.ShopSystem;
 import com.github.statewatcher.warehouse.Warehouse;
 
 import java.math.BigDecimal;
+import java.time.Instant;
 import java.util.*;
 
 public class ShopFacade implements AutoCloseable {
-    public static final String MAIN_WAREHOUSE = "main";
-    public static final String SECONDARY_WAREHOUSE = "secondary";
+    public static final String MAIN_WAREHOUSE = ShopSystem.MAIN_WAREHOUSE;
+    public static final String SECONDARY_WAREHOUSE = ShopSystem.SECONDARY_WAREHOUSE;
 
-    private final Map<String, Warehouse> warehouses = new LinkedHashMap<>();
-    private final Map<String, ProductFactory> factories = new LinkedHashMap<>();
-    private final Map<String, Delivery> deliveries = new LinkedHashMap<>();
-    private final OrderManager orderManager;
-    private final OrderMediator orderMediator;
+    private final ShopSystem shopSystem;
+    private final ShopSaver shopSaver;
+    private final ShopLoader shopLoader;
     private final LoggingProxy loggingProxy;
     private final PriceManager priceManager;
     private final ErrorHandler errorHandler;
@@ -51,32 +49,12 @@ public class ShopFacade implements AutoCloseable {
             Warehouse secondaryWarehouse,
             OrderManager orderManager,
             LoggingProxy loggingProxy) {
-        Objects.requireNonNull(mainWarehouse, "Main warehouse must not be null");
-        Objects.requireNonNull(secondaryWarehouse, "Secondary warehouse must not be null");
-        this.orderManager = Objects.requireNonNull(orderManager, "OrderManager must not be null");
         this.loggingProxy = Objects.requireNonNull(loggingProxy, "LoggingProxy must not be null");
+        this.shopSystem = new ShopSystem(mainWarehouse, secondaryWarehouse, orderManager, this.loggingProxy);
+        this.shopSaver = new ShopSaver();
+        this.shopLoader = new ShopLoader();
         this.priceManager = new PriceManager(this.loggingProxy);
         this.errorHandler = new ErrorHandler(this.loggingProxy);
-
-        mainWarehouse.setLogger(this.loggingProxy);
-        secondaryWarehouse.setLogger(this.loggingProxy);
-        this.orderManager.setLogger(this.loggingProxy);
-
-        warehouses.put(MAIN_WAREHOUSE, mainWarehouse);
-        warehouses.put(SECONDARY_WAREHOUSE, secondaryWarehouse);
-
-        factories.put("smartphone", new SmartphoneFactory());
-        factories.put("laptop", new LaptopFactory());
-        factories.put("tshirt", new TShirtFactory());
-        factories.put("jacket", new JacketFactory());
-        factories.put("milk", new MilkFactory());
-        factories.put("bread", new BreadFactory());
-
-        deliveries.put("courier", new DeliveryProxy(new CourierDelivery()));
-        deliveries.put("pickup", new DeliveryProxy(new PickupDelivery()));
-        deliveries.put("post", new DeliveryProxy(new PostDelivery()));
-
-        this.orderMediator = new OrderMediator(mainWarehouse, orderManager);
     }
 
     public String executeCommand(Command command) {
@@ -85,8 +63,7 @@ public class ShopFacade implements AutoCloseable {
     }
 
     public Product addProduct(String type, String name, BigDecimal price, double weight, int quantity) {
-        ProductFactory factory = getFactory(type);
-        Product product = factory.createProduct(name, price, weight);
+        Product product = shopSystem.getFactory(type).createProduct(name, price, weight);
         getMainWarehouse().addProduct(product, quantity);
         return product;
     }
@@ -130,23 +107,29 @@ public class ShopFacade implements AutoCloseable {
                 discounts.add(createDiscount(discountName));
             }
         }
-        return orderMediator.createOrder(customer, productQuantities, delivery, discounts);
+        for (ActiveDiscount active : shopSystem.getApplicableDiscounts()) {
+            Discount candidate = active.toDiscount();
+            if (!containsSameDiscountType(discounts, candidate)) {
+                discounts.add(candidate);
+            }
+        }
+        return shopSystem.getOrderMediator().createOrder(customer, productQuantities, delivery, discounts);
     }
 
     public Order confirmPayment(int orderId) {
-        return orderMediator.confirmPayment(orderId);
+        return shopSystem.getOrderMediator().confirmPayment(orderId);
     }
 
     public Order shipOrder(int orderId) {
-        return orderMediator.shipOrder(orderId);
+        return shopSystem.getOrderMediator().shipOrder(orderId);
     }
 
     public Order deliverOrder(int orderId) {
-        return orderMediator.deliverOrder(orderId);
+        return shopSystem.getOrderMediator().deliverOrder(orderId);
     }
 
     public Order cancelOrder(int orderId) {
-        return orderMediator.cancelOrder(orderId);
+        return shopSystem.getOrderMediator().cancelOrder(orderId);
     }
 
     public void setLogger(String type, String filePath) {
@@ -165,46 +148,87 @@ public class ShopFacade implements AutoCloseable {
         return errorHandler;
     }
 
+    public ShopSystem getShopSystem() {
+        return shopSystem;
+    }
+
+    public ShopMemento createMemento() {
+        return shopSystem.createMemento();
+    }
+
+    public void restore(ShopMemento memento) {
+        shopSystem.restore(memento);
+    }
+
+    public void saveShop(String filename) {
+        shopSaver.save(shopSystem, filename);
+        loggingProxy.log(new LogEvent(LogLevel.INFO, LogSource.SAVE, "Saved shop state to " + filename));
+    }
+
+    public void loadShop(String filename) {
+        ShopMemento memento = shopLoader.load(filename);
+        shopSystem.restore(memento);
+        loggingProxy.log(new LogEvent(LogLevel.INFO, LogSource.LOAD, "Loaded shop state from " + filename));
+    }
+
+    public ActiveDiscount activateDiscount(String type, BigDecimal rate, Instant validUntil) {
+        return shopSystem.activateDiscount(type, rate, validUntil);
+    }
+
+    public ActiveDiscount deactivateDiscount(String type) {
+        return shopSystem.deactivateDiscount(type);
+    }
+
+    public List<ActiveDiscount> getActiveDiscounts() {
+        return shopSystem.getActiveDiscounts();
+    }
+
+    public ShopSettings getSettings() {
+        return shopSystem.getSettings();
+    }
+
+    public void updateSetting(String key, String value) {
+        shopSystem.updateSetting(key, value);
+    }
+
+    public void subscribeStateObserver(IShopStateObserver observer) {
+        shopSystem.subscribe(observer);
+    }
+
+    public void unsubscribeStateObserver(IShopStateObserver observer) {
+        shopSystem.unsubscribe(observer);
+    }
+
     @Override
     public void close() {
         loggingProxy.close();
     }
 
     public Warehouse getMainWarehouse() {
-        return warehouses.get(MAIN_WAREHOUSE);
+        return shopSystem.getMainWarehouse();
     }
 
     public Warehouse getWarehouse(String name) {
-        Objects.requireNonNull(name, "Warehouse name must not be null");
-        Warehouse warehouse = warehouses.get(name.toLowerCase(Locale.ROOT));
-        if (warehouse == null) {
-            throw new IllegalArgumentException("Unknown warehouse \"" + name + "\", available: " + warehouses.keySet());
-        }
-        return warehouse;
+        return shopSystem.getWarehouse(name);
     }
 
     public List<Order> getOrders() {
-        return orderManager.getOrders();
+        return shopSystem.getOrderManager().getOrders();
     }
 
     public OrderManager getOrderManager() {
-        return orderManager;
+        return shopSystem.getOrderManager();
     }
 
     public Delivery getDelivery(String name) {
-        Objects.requireNonNull(name, "Delivery type must not be null");
-        Delivery delivery = deliveries.get(name.toLowerCase(Locale.ROOT));
-        if (delivery == null) {
-            throw new IllegalArgumentException("Unknown delivery \"" + name + "\", available: " + deliveries.keySet());
-        }
-        return delivery;
+        return shopSystem.getDelivery(name);
     }
 
     public String formatProducts() {
         StringBuilder sb = new StringBuilder();
         StringBuilder logSnapshot = new StringBuilder("Stock: ");
         boolean firstWarehouse = true;
-        for (Map.Entry<String, Warehouse> entry : warehouses.entrySet()) {
+        for (Map.Entry<String, Warehouse> entry : shopSystem.getWarehouses().entrySet()) {
             String name = entry.getKey();
             Warehouse warehouse = entry.getValue();
             if (!firstWarehouse) {
@@ -238,7 +262,7 @@ public class ShopFacade implements AutoCloseable {
     }
 
     public String formatOrders() {
-        List<Order> orders = orderManager.getOrders();
+        List<Order> orders = shopSystem.getOrderManager().getOrders();
         if (orders.isEmpty()) {
             return "Заказов пока нет.";
         }
@@ -250,6 +274,7 @@ public class ShopFacade implements AutoCloseable {
     }
 
     public String formatStatistics() {
+        OrderManager orderManager = shopSystem.getOrderManager();
         List<Order> orders = orderManager.getOrders();
         int pending = 0;
         int paid = 0;
@@ -265,26 +290,34 @@ public class ShopFacade implements AutoCloseable {
                 case CANCELLED -> cancelled++;
             }
         }
-        return "Клиентов: " + orderManager.getCustomerCount() + "\n"
-                + "Оборот: " + orderManager.getTurnover() + " руб.\n"
-                + "Заказов: " + orders.size()
-                + " (ожидают: " + pending + ", оплачены: " + paid + ", отправлены: " + shipped
-                + ", доставлены: " + delivered + ", отменены: " + cancelled + ")\n"
-                + "На складе main: " + getMainWarehouse().getTotalQuantity() + " шт., "
-                + "secondary: " + getWarehouse(SECONDARY_WAREHOUSE).getTotalQuantity() + " шт.";
-    }
+        StringBuilder sb = new StringBuilder();
+        sb.append("Клиентов: ").append(orderManager.getCustomerCount()).append('\n')
+                .append("Оборот: ").append(orderManager.getTurnover()).append(" руб.\n")
+                .append("Заказов: ").append(orders.size())
+                .append(" (ожидают: ").append(pending).append(", оплачены: ").append(paid)
+                .append(", отправлены: ").append(shipped).append(", доставлены: ").append(delivered)
+                .append(", отменены: ").append(cancelled).append(")\n")
+                .append("На складе main: ").append(getMainWarehouse().getTotalQuantity()).append(" шт., ")
+                .append("secondary: ").append(getWarehouse(SECONDARY_WAREHOUSE).getTotalQuantity()).append(" шт.\n")
+                .append("Настройки: ").append(shopSystem.getSettings()).append('\n');
 
-    private ProductFactory getFactory(String type) {
-        Objects.requireNonNull(type, "Product type must not be null");
-        ProductFactory factory = factories.get(type.toLowerCase(Locale.ROOT));
-        if (factory == null) {
-            throw new IllegalArgumentException("Unknown product type \"" + type + "\", available: " + factories.keySet());
+        List<ActiveDiscount> discounts = shopSystem.getActiveDiscounts();
+        if (discounts.isEmpty()) {
+            sb.append("Активные акции: нет");
+        } else {
+            sb.append("Активные акции: ");
+            for (int i = 0; i < discounts.size(); i++) {
+                if (i > 0) {
+                    sb.append(", ");
+                }
+                sb.append(discounts.get(i));
+            }
         }
-        return factory;
+        return sb.toString();
     }
 
     private Product findProductInAnyWarehouse(int productId) {
-        for (Warehouse warehouse : warehouses.values()) {
+        for (Warehouse warehouse : shopSystem.getWarehouses().values()) {
             var found = warehouse.findById(productId);
             if (found.isPresent()) {
                 return found.get();
@@ -293,7 +326,16 @@ public class ShopFacade implements AutoCloseable {
         throw new IllegalArgumentException("Product not found: #" + productId);
     }
 
-    private Discount createDiscount(String name) {
+    private static boolean containsSameDiscountType(List<Discount> discounts, Discount candidate) {
+        for (Discount existing : discounts) {
+            if (existing.getClass().equals(candidate.getClass())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static Discount createDiscount(String name) {
         Objects.requireNonNull(name, "Discount name must not be null");
         return switch (name.toLowerCase(Locale.ROOT).trim()) {
             case "percent" -> new PercentDiscount();

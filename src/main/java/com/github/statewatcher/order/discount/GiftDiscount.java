@@ -26,6 +26,10 @@ public class GiftDiscount implements Discount {
         this.giftItem = OrderItem.free(gift, quantity);
     }
 
+    public OrderItem getGiftItem() {
+        return giftItem;
+    }
+
     @Override
     public void apply(Order order) {
         order.addItemUnchecked(giftItem);

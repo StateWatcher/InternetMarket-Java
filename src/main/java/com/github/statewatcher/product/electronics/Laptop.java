@@ -7,6 +7,10 @@ public class Laptop extends Electronics {
         super(name, price, weight);
     }
 
+    public Laptop(int id, String name, BigDecimal price, double weight) {
+        super(id, name, price, weight);
+    }
+
     public Laptop(Laptop other) {
         super(other);
     }
@@ -14,5 +18,10 @@ public class Laptop extends Electronics {
     @Override
     public Laptop clone() {
         return new Laptop(this);
+    }
+
+    @Override
+    public String getTypeKey() {
+        return "laptop";
     }
 }

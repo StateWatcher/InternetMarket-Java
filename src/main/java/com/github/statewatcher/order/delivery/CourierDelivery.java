@@ -31,4 +31,9 @@ public class CourierDelivery implements Delivery {
         Objects.requireNonNull(order, "Order must not be null");
         order.setDelivery(this);
     }
+
+    @Override
+    public String getTypeKey() {
+        return "courier";
+    }
 }

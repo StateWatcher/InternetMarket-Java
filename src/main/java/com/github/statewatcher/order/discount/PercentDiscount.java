@@ -24,6 +24,10 @@ public class PercentDiscount implements Discount {
         this.percent = percent;
     }
 
+    public BigDecimal getPercent() {
+        return percent;
+    }
+
     @Override
     public void apply(Order order) {
         BigDecimal remainingShare = HUNDRED.subtract(percent);

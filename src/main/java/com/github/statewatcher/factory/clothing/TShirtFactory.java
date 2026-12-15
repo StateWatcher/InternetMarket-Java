@@ -10,4 +10,9 @@ public class TShirtFactory extends ClothingFactory {
     public Product createProduct(String name, BigDecimal price, double weight) {
         return new TShirt(name, price, weight);
     }
+
+    @Override
+    public Product createProductWithId(int id, String name, BigDecimal price, double weight) {
+        return new TShirt(id, name, price, weight);
+    }
 }

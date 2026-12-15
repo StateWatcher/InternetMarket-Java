@@ -3,12 +3,7 @@ package com.github.statewatcher.order.delivery;
 import com.github.statewatcher.order.Order;
 
 import java.math.BigDecimal;
-import java.util.ArrayList;
-import java.util.Collections;
-import java.util.HashMap;
-import java.util.List;
-import java.util.Map;
-import java.util.Objects;
+import java.util.*;
 
 public class DeliveryProxy implements Delivery {
     private static final String LOG_PREFIX = "[DELIVERY] ";
@@ -60,6 +55,11 @@ public class DeliveryProxy implements Delivery {
     public void assignTo(Order order) {
         Objects.requireNonNull(order, "Order must not be null");
         order.setDelivery(this);
+    }
+
+    @Override
+    public String getTypeKey() {
+        return realDelivery.getTypeKey();
     }
 
     public List<String> getLogs() {

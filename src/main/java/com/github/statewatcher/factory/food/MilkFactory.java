@@ -10,4 +10,9 @@ public class MilkFactory extends FoodFactory {
     public Product createProduct(String name, BigDecimal price, double weight) {
         return new Milk(name, price, weight);
     }
+
+    @Override
+    public Product createProductWithId(int id, String name, BigDecimal price, double weight) {
+        return new Milk(id, name, price, weight);
+    }
 }

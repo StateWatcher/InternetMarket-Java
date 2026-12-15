@@ -28,10 +28,13 @@ import com.github.statewatcher.order.io.OrderParser;
 import com.github.statewatcher.order.manager.OrderManager;
 import com.github.statewatcher.order.observer.IObserver;
 import com.github.statewatcher.product.Product;
+import com.github.statewatcher.serialization.FileValidator;
+import com.github.statewatcher.serialization.ShopMemento;
 import com.github.statewatcher.shop.chain.CommandProcessor;
 import com.github.statewatcher.shop.chain.InvalidCommandArgumentsException;
 import com.github.statewatcher.shop.chain.UnknownCommandException;
 import com.github.statewatcher.shop.facade.ShopFacade;
+import com.github.statewatcher.shop.system.ShopSettings;
 import com.github.statewatcher.warehouse.Warehouse;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -72,6 +75,12 @@ public class Main {
         scenarioLab4ErrorsAndNullLogger();
         scenarioLab4DynamicFormatSwitch();
         scenarioLab4ResourcesEscapingAndCopyIndependence();
+
+        scenarioLab5SaveAndLoadFullState();
+        scenarioLab5CorruptedFileValidation();
+        scenarioLab5MidSessionSaveRollbackAndContinue();
+        scenarioLab5ActiveDiscountsSaveAndRestore();
+        scenarioLab5MementoImmutabilityAndResources();
 
         boolean runCli = true;
         for (String arg : args) {
@@ -537,6 +546,315 @@ public class Main {
         referenceCopy.changeQuantity(phone.getId(), -1);
         check("копирование ссылки (referenceCopy) делит изменяемое состояние с оригиналом",
                 original.getQuantityOf(phone.getId()) == 4);
+    }
+
+    private static void scenarioLab5SaveAndLoadFullState() {
+        title("ЛР5. Сценарий 1–2. Полное сохранение, логирование SAVE/LOAD и загрузка состояния");
+        Path saveFile = Path.of("saves", "shop1.sav");
+        Path logFile = Path.of("logs", "lab5-save-load.json");
+        try {
+            Files.deleteIfExists(saveFile);
+            Files.deleteIfExists(logFile);
+
+            int phoneId;
+            int milkId;
+            int order1Id;
+            int order2Id;
+
+            try (ShopFacade sourceFacade = silentShopFacade()) {
+                CommandProcessor sourceProc = new CommandProcessor(sourceFacade);
+                sourceProc.process("set_logger file " + logFile);
+                sourceProc.process("set_format json");
+
+                sourceProc.process("add smartphone \"iPhone 15\" 100000.00 0.2 5");
+                sourceProc.process("add milk \"Молоко 3.2%\" 99.00 1.0 10");
+                List<Product> initialProducts = new ArrayList<>();
+                sourceFacade.getMainWarehouse().forEach(initialProducts::add);
+                phoneId = initialProducts.get(0).getId();
+                milkId = initialProducts.get(1).getId();
+
+                sourceProc.process("transfer " + milkId + " main secondary 2");
+                sourceProc.process("set_setting region SPB");
+                sourceProc.process("set_setting vat_rate 18");
+                sourceProc.process("set_setting max_active_orders 4");
+                sourceProc.process("set_setting default_delivery pickup");
+
+                sourceProc.process("order Иван " + phoneId + ":2 courier gift,free_delivery");
+                sourceProc.process("order Мария " + milkId + ":3 pickup percent");
+                order1Id = sourceFacade.getOrders().get(0).getId();
+                order2Id = sourceFacade.getOrders().get(1).getId();
+                sourceProc.process("pay " + order1Id);
+
+                System.out.println(sourceProc.process("save " + saveFile));
+            }
+
+            List<String> savedHeader = Files.readAllLines(saveFile, StandardCharsets.UTF_8);
+            check("файл сохранения содержит сигнатуру SHOP_SAVE_V1, VERSION:1 и CRC32",
+                    savedHeader.size() >= 4
+                            && FileValidator.MAGIC_SIGNATURE.equals(savedHeader.get(0))
+                            && "VERSION:1".equals(savedHeader.get(1))
+                            && savedHeader.get(2).startsWith(FileValidator.CHECKSUM_PREFIX)
+                            && FileValidator.validate(saveFile.toString()));
+
+            try (ShopFacade targetFacade = silentShopFacade()) {
+                int[] observerHits = {0};
+                targetFacade.subscribeStateObserver(system -> observerHits[0]++);
+
+                CommandProcessor targetProc = new CommandProcessor(targetFacade);
+                targetProc.process("set_logger file " + logFile);
+                targetProc.process("set_format json");
+                System.out.println(targetProc.process("load " + saveFile));
+                System.out.println(targetProc.process("products"));
+                System.out.println(targetProc.process("orders"));
+
+                check("наблюдатель состояния магазина уведомлён один раз при восстановлении", observerHits[0] == 1);
+                check("восстановлены ID, остатки и резервы на основном и резервном складах",
+                        targetFacade.getMainWarehouse().getQuantityOf(phoneId) == 5
+                                && targetFacade.getMainWarehouse().getReservedQuantity(phoneId) == 2
+                                && targetFacade.getMainWarehouse().getQuantityOf(milkId) == 8
+                                && targetFacade.getMainWarehouse().getReservedQuantity(milkId) == 3
+                                && targetFacade.getWarehouse(ShopFacade.SECONDARY_WAREHOUSE).getQuantityOf(milkId) == 2);
+
+                Order restored1 = targetFacade.getOrderManager().findById(order1Id).orElseThrow();
+                Order restored2 = targetFacade.getOrderManager().findById(order2Id).orElseThrow();
+                check("восстановлены заказы, статусы, подарки, скидки и оборот",
+                        targetFacade.getOrders().size() == 2
+                                && restored1.getStatus() == OrderStatus.PAID
+                                && restored1.getItems().size() == 2
+                                && restored1.getDiscounts().size() == 2
+                                && money(restored1.getTotalPrice(), "200000.00")
+                                && restored2.getStatus() == OrderStatus.PENDING
+                                && money(restored2.getTotalPrice(), "267.30")
+                                && money(targetFacade.getOrderManager().getTurnover(), "200000.00"));
+
+                ShopSettings restoredSettings = targetFacade.getSettings();
+                check("восстановлены настройки магазина",
+                        restoredSettings.getMaxActiveOrders() == 4
+                                && "pickup".equals(restoredSettings.getDefaultDeliveryType())
+                                && "SPB".equals(restoredSettings.getRegion())
+                                && money(restoredSettings.getVatRate(), "18"));
+
+                targetProc.process("pay " + order2Id);
+                check("подписки восстановлены ровно 1 раз: оплата загруженного заказа добавила сумму к обороту один раз",
+                        money(targetFacade.getOrderManager().getTurnover(), "200267.30"));
+
+                targetProc.process("cancel " + order1Id);
+                check("отмена загруженного оплаченного заказа сняла резерв и уменьшила оборот",
+                        targetFacade.getMainWarehouse().getReservedQuantity(phoneId) == 0
+                                && targetFacade.getMainWarehouse().getAvailableQuantity(phoneId) == 5
+                                && money(targetFacade.getOrderManager().getTurnover(), "267.30"));
+
+                Product addedAfterLoad = targetFacade.addProduct("bread", "Хлеб", new BigDecimal("50.00"), 0.5, 3);
+                check("новый товар после загрузки получает уникальный ID без коллизий",
+                        addedAfterLoad.getId() > Math.max(phoneId, milkId));
+            }
+
+            List<String> logLines = Files.readAllLines(logFile, StandardCharsets.UTF_8);
+            boolean hasSaveSource = false;
+            boolean hasLoadSource = false;
+            for (String line : logLines) {
+                JsonObject obj = JsonParser.parseString(line).getAsJsonObject();
+                String source = obj.get("source").getAsString();
+                if ("SAVE".equals(source)) {
+                    hasSaveSource = true;
+                }
+                if ("LOAD".equals(source)) {
+                    hasLoadSource = true;
+                }
+            }
+            check("логирование операций SAVE и LOAD выполнено через LoggingProxy", hasSaveSource && hasLoadSource);
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    private static void scenarioLab5CorruptedFileValidation() {
+        title("ЛР5. Сценарий 3. Валидация повреждённых файлов и сохранность текущего состояния");
+        Path validFile = Path.of("saves", "shop1.sav");
+        Path tamperedBody = Path.of("saves", "tampered-body.sav");
+        Path badSignature = Path.of("saves", "bad-signature.sav");
+        Path badVersion = Path.of("saves", "bad-version.sav");
+        Path invalidUtf8 = Path.of("saves", "invalid-utf8.sav");
+        Path badJsonType = Path.of("saves", "bad-json-type.sav");
+
+        try {
+            List<String> originalLines = Files.readAllLines(validFile, StandardCharsets.UTF_8);
+            String fullOriginal = Files.readString(validFile, StandardCharsets.UTF_8);
+
+            Files.writeString(tamperedBody, fullOriginal.replace("iPhone 15", "iPhone 99"), StandardCharsets.UTF_8);
+
+            List<String> badSigLines = new ArrayList<>(originalLines);
+            badSigLines.set(0, "WRONG_SIGNATURE");
+            Files.writeString(badSignature, String.join("\n", badSigLines), StandardCharsets.UTF_8);
+
+            List<String> badVerLines = new ArrayList<>(originalLines);
+            badVerLines.set(1, "VERSION:99");
+            Files.writeString(badVersion, String.join("\n", badVerLines), StandardCharsets.UTF_8);
+
+            Files.write(invalidUtf8, new byte[]{(byte) 0xFF, (byte) 0xFE, (byte) 0x80});
+
+            String badJsonPayload = "{\"shopSettings\":{\"maxActiveOrders\":\"not_an_int\"}}";
+            String badJsonChecksum = FileValidator.computeChecksum(badJsonPayload);
+            Files.writeString(badJsonType,
+                    FileValidator.MAGIC_SIGNATURE + "\nVERSION:1\n"
+                            + FileValidator.CHECKSUM_PREFIX + badJsonChecksum + "\n" + badJsonPayload,
+                    StandardCharsets.UTF_8);
+
+            try (ShopFacade facade = silentShopFacade()) {
+                CommandProcessor processor = new CommandProcessor(facade);
+                processor.process("add smartphone \"Живой товар\" 50000.00 0.2 4");
+                int liveId = facade.getMainWarehouse().iterator().next().getId();
+                processor.process("order Тест " + liveId + ":1 pickup");
+
+                check("подмена байтов тела проваливает FileValidator.validate",
+                        !FileValidator.validate(tamperedBody.toString()));
+                expectThrows("загрузка файла с изменённым телом отклонена", IllegalArgumentException.class,
+                        () -> processor.process("load " + tamperedBody));
+
+                check("неверная сигнатура проваливает FileValidator.validate",
+                        !FileValidator.validate(badSignature.toString()));
+                expectThrows("загрузка файла с неверной сигнатурой отклонена", IllegalArgumentException.class,
+                        () -> processor.process("load " + badSignature));
+
+                check("неподдерживаемая версия проваливает FileValidator.validate",
+                        !FileValidator.validate(badVersion.toString()));
+                expectThrows("загрузка файла с неверной версией отклонена", IllegalArgumentException.class,
+                        () -> processor.process("load " + badVersion));
+
+                check("некорректная UTF-8 последовательность проваливает FileValidator.validate",
+                        !FileValidator.validate(invalidUtf8.toString()));
+                expectThrows("загрузка битого бинарного файла отклонена", IllegalArgumentException.class,
+                        () -> processor.process("load " + invalidUtf8));
+
+                expectThrows("ошибка типа внутри JSON отклонена до замены состояния", IllegalArgumentException.class,
+                        () -> processor.process("load " + badJsonType));
+
+                check("после всех ошибок загрузки текущее состояние магазина полностью нетронуто",
+                        facade.getMainWarehouse().getTotalQuantity() == 4
+                                && facade.getMainWarehouse().findById(liveId).isPresent()
+                                && facade.getOrders().size() == 1);
+            }
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    private static void scenarioLab5MidSessionSaveRollbackAndContinue() {
+        title("ЛР5. Сценарий 4. Сохранение во время работы, откат к снимку и продолжение без перезапуска");
+        Path midFile = Path.of("saves", "mid.sav");
+        try {
+            Files.deleteIfExists(midFile);
+            try (ShopFacade facade = silentShopFacade()) {
+                CommandProcessor processor = new CommandProcessor(facade);
+                processor.process("add smartphone \"Pixel 9\" 100000.00 0.2 5");
+                int phoneId = facade.getMainWarehouse().iterator().next().getId();
+
+                System.out.println(processor.process("save " + midFile));
+
+                processor.process("price " + phoneId + " 90000.00");
+                processor.process("qty " + phoneId + " -2");
+                processor.process("order Алексей " + phoneId + ":1 pickup");
+                check("до отката цена изменилась на 90000, остаток стал 3, создан 1 заказ",
+                        money(facade.getMainWarehouse().findById(phoneId).orElseThrow().getPrice(), "90000.00")
+                                && facade.getMainWarehouse().getQuantityOf(phoneId) == 3
+                                && facade.getOrders().size() == 1);
+
+                System.out.println(processor.process("load " + midFile));
+                check("после load mid.sav цена 100000, остаток 5, резерв 0 и заказов 0",
+                        money(facade.getMainWarehouse().findById(phoneId).orElseThrow().getPrice(), "100000.00")
+                                && facade.getMainWarehouse().getQuantityOf(phoneId) == 5
+                                && facade.getMainWarehouse().getReservedQuantity(phoneId) == 0
+                                && facade.getOrders().isEmpty());
+
+                processor.process("price " + phoneId + " 95000.00");
+                processor.process("order Покупатель " + phoneId + ":2 courier");
+                check("после отката магазин продолжает работу без перезапуска",
+                        facade.getOrders().size() == 1
+                                && money(facade.getOrders().get(0).getTotalPrice(), "190500.00"));
+            }
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    private static void scenarioLab5ActiveDiscountsSaveAndRestore() {
+        title("ЛР5. Сценарий 5. Сохранение и восстановление активных акций и их автоприменение");
+        Path promoFile = Path.of("saves", "promo.sav");
+        try {
+            Files.deleteIfExists(promoFile);
+            int laptopId;
+            try (ShopFacade source = silentShopFacade()) {
+                CommandProcessor processor = new CommandProcessor(source);
+                processor.process("add laptop \"Ultrabook\" 100000.00 1.2 5");
+                laptopId = source.getMainWarehouse().iterator().next().getId();
+                System.out.println(processor.process("activate discount percent 10"));
+                System.out.println(processor.process("activate_discount cashback 7 2030-01-01T00:00:00Z"));
+                System.out.println(processor.process("save " + promoFile));
+            }
+
+            try (ShopFacade target = silentShopFacade()) {
+                CommandProcessor processor = new CommandProcessor(target);
+                System.out.println(processor.process("load " + promoFile));
+                String stats = processor.process("stats");
+                System.out.println(stats);
+                check("восстановленные акции отображаются в статистике",
+                        stats.contains("percent 10%") && stats.contains("cashback 7%"));
+
+                processor.process("order Ольга " + laptopId + ":1 pickup");
+                Order autoOrder = target.getOrders().get(0);
+                check("активные акции автоматически применились к новому заказу (10% скидка и 7% кэшбэк)",
+                        money(autoOrder.getItemsPrice(), "90000.00")
+                                && money(autoOrder.getBonusAmount(), "6300.00"));
+
+                processor.process("order Анна " + laptopId + ":1 pickup percent");
+                Order mixedOrder = target.getOrders().get(1);
+                check("явная скидка percent не дублируется с активной акцией того же типа",
+                        mixedOrder.getDiscounts().size() == 2
+                                && money(mixedOrder.getItemsPrice(), "90000.00")
+                                && money(mixedOrder.getBonusAmount(), "6300.00"));
+            }
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    private static void scenarioLab5MementoImmutabilityAndResources() {
+        title("ЛР5. Сценарий 6. Независимость ShopMemento/копий и ошибки файловых операций");
+        try (ShopFacade facade = silentShopFacade()) {
+            Product phone = facade.addProduct("smartphone", "Pixel 9", new BigDecimal("80000.00"), 0.2, 5);
+            int phoneId = phone.getId();
+
+            ShopMemento snapshot = facade.createMemento();
+            facade.changePrice(phoneId, new BigDecimal("60000.00"));
+            facade.addProduct("milk", "Молоко", new BigDecimal("100.00"), 1.0, 10);
+
+            check("изменение живого магазина не меняет сохранённый ShopMemento",
+                    snapshot.getProductsData().size() == 1
+                            && money(snapshot.getProductsData().get(0).price(), "80000.00"));
+
+            try (ShopFacade restoredFacade = silentShopFacade()) {
+                restoredFacade.restore(snapshot);
+                restoredFacade.changePrice(phoneId, new BigDecimal("75000.00"));
+                restoredFacade.changeQuantity(phoneId, -2);
+
+                check("изменение восстановленного магазина не затрагивает оригинал и ShopMemento",
+                        money(facade.getMainWarehouse().findById(phoneId).orElseThrow().getPrice(), "60000.00")
+                                && facade.getMainWarehouse().getQuantityOf(phoneId) == 5
+                                && money(snapshot.getProductsData().get(0).price(), "80000.00"));
+
+                ShopFacade referenceCopy = facade;
+                referenceCopy.changeQuantity(phoneId, -1);
+                check("копирование ссылки (referenceCopy) разделяет изменяемое состояние с оригиналом",
+                        facade.getMainWarehouse().getQuantityOf(phoneId) == 4);
+            }
+
+            expectThrows("сохранение в существующую директорию вместо файла бросает UncheckedIOException",
+                    UncheckedIOException.class,
+                    () -> facade.saveShop("saves"));
+            expectThrows("загрузка несуществующего файла бросает IllegalArgumentException",
+                    IllegalArgumentException.class,
+                    () -> facade.loadShop("saves/nonexistent-file-12345.sav"));
+        }
     }
 
     private static ShopFacade silentShopFacade() {
